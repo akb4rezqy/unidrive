@@ -79,24 +79,27 @@ export default function Files() {
   const [confirming, setConfirming] = useState<{ text: string; run: () => Promise<void> } | null>(null)
   const input = useRef<HTMLInputElement>(null)
   const [inviting, setInviting] = useState<{ type: 'file' | 'folder'; id: string; name: string } | null>(null)
-  const [moving, setMoving] = useState<FileItem | null>(null)
+  const [moving, setMoving] = useState<FileItem[] | null>(null)
   const [moveAccounts, setMoveAccounts] = useState<{ id: string; email: string; provider: string }[]>([])
   const [moveBusy, setMoveBusy] = useState(false)
-  const openMove = async (f: FileItem) => {
-    setMoving(f)
+  const openMove = async (filesToMove: FileItem[]) => {
+    setMoving(filesToMove)
     try {
       const r = await api<{ accounts: { id: string; email: string; provider: string }[] }>('/storage/summary')
-      setMoveAccounts(r.accounts.filter((a) => a.provider === 'google_drive' && a.email !== f.connectedAccount?.email))
+      setMoveAccounts(r.accounts.filter((a) => a.provider === 'google_drive'))
     } catch (e) { fail(e) }
   }
-  const doMove = async (accountId: string) => {
+  const doMove = async (accountId: string, email: string) => {
     if (!moving) return
     setMoveBusy(true)
-    try {
-      const r = await api<{ account: { email: string } }>(`/files/${moving.id}/move-account`, { method: 'POST', json: { accountId } })
-      toast(`"${moving.name}" moved to ${r.account.email}.`)
-      setMoving(null); load()
-    } catch (e) { fail(e) } finally { setMoveBusy(false) }
+    let moved = 0; let failed = 0
+    for (const f of moving) {
+      if (f.connectedAccount?.email === email) continue
+      try { await api(`/files/${f.id}/move-account`, { method: 'POST', json: { accountId } }); moved++ }
+      catch { failed++ }
+    }
+    setMoveBusy(false); setMoving(null); setSel(new Set()); load()
+    toast(failed ? `${moved} file(s) moved to ${email}, ${failed} failed.` : `${moved} file(s) moved to ${email}.`)
   }
   const [details, setDetails] = useState<{ title: string; rows: [string, string][] } | null>(null)
 
@@ -238,6 +241,7 @@ export default function Files() {
         <div className="selbar" role="toolbar" aria-label="Actions for selected files">
           <span className="count">{sel.size} selected</span>
           <button className="btn ghost sm" onClick={saveZip}><Ico d={ICON.download} />Download ZIP</button>
+          <button className="btn ghost sm" onClick={() => openMove(files.filter((f) => sel.has(f.id) && !f.shared))}><Ico d={ICON.moveAccount} />Move to account</button>
           <button className="btn ghost sm danger" onClick={() => removeFiles([...sel])}><Ico d={ICON.trash} />Move to trash</button>
           <button className="btn ghost sm" onClick={() => setSel(new Set())}>Clear</button>
         </div>
@@ -300,7 +304,7 @@ export default function Files() {
                 { label: 'Copy link', icon: ICON.link, run: () => share(f) },
                 { label: 'Invite', icon: ICON.invite, run: () => setInviting({ type: 'file' as const, id: f.id, name: f.name }) },
                 { label: 'Rename', icon: ICON.rename, run: () => setRenaming({ kind: 'files' as const, id: f.id, name: f.name }) },
-                { label: 'Move to account', icon: ICON.moveAccount, run: () => openMove(f) },
+                { label: 'Move to account', icon: ICON.moveAccount, run: () => openMove([f]) },
                 { label: 'Delete', icon: ICON.trash, danger: true, sep: true, run: () => removeFiles([f.id]) },
               ] : []),
             ]} />
@@ -356,10 +360,10 @@ export default function Files() {
       {moving && (
         <Dialog title="Move to account" onClose={() => setMoving(null)}>
           <div style={{ display: 'grid', gap: 14 }}>
-            <p className="muted">Move <strong>{moving.name}</strong> from {moving.connectedAccount?.email ?? 'its account'} to:</p>
+            <p className="muted">Move <strong>{moving.length === 1 ? moving[0].name : `${moving.length} files`}</strong> to:</p>
             {moveAccounts.length === 0 && <p className="muted">No other Google account connected.</p>}
             {moveAccounts.map((a) => (
-              <button key={a.id} className="btn ghost" disabled={moveBusy} onClick={() => doMove(a.id)}>{moveBusy ? 'Moving…' : a.email}</button>
+              <button key={a.id} className="btn ghost" disabled={moveBusy} onClick={() => doMove(a.id, a.email)}>{moveBusy ? 'Moving…' : a.email}</button>
             ))}
             <p className="muted small">The file is copied to the target account, then the original is moved to that account's trash. Large files take a while.</p>
             <div className="dialog-actions">
