@@ -54,12 +54,12 @@ function RowMenu({ label, items }: { label: string; items: MenuItem[] }) {
       {openMenu && (
         <span className="menu" role="menu">
           {items.map((item) => (
-            <span key={item.label} style={{ display: 'contents' }}>
+            <Fragment key={item.label}>
               {item.sep && <span className="sep" />}
               <button role="menuitem" className={item.danger ? 'danger' : undefined} onClick={() => { setOpenMenu(false); item.run() }}>
                 <Ico d={item.icon} />{item.label}
               </button>
-            </span>
+            </Fragment>
           ))}
         </span>
       )}

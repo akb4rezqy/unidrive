@@ -129,7 +129,7 @@ input[type=checkbox] { accent-color: var(--primary); width: 17px; height: 17px; 
 .item.trash-item { grid-template-columns: 22px minmax(0, 1fr) 90px 140px; }
 .iconbtn { width: 36px; height: 36px; border-radius: 5px; border: 0; background: none; color: var(--muted); cursor: pointer; display: grid; place-items: center; font-size: 18px; line-height: 1; }
 .iconbtn:hover, .iconbtn[aria-expanded="true"] { background: var(--surface); color: var(--text); }
-.menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 30; min-width: 188px; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; box-shadow: var(--shadow-lg); padding: 5px; display: grid; }
+.menu { display: flex; flex-direction: column; position: absolute; right: 0; top: calc(100% + 4px); z-index: 30; min-width: 188px; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; box-shadow: var(--shadow-lg); padding: 5px; }
 .menu button { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; background: none; border: 0; font: inherit; font-size: 14px; color: var(--text); padding: 9px 10px; border-radius: 4px; cursor: pointer; min-height: 38px; }
 .menu button:hover { background: var(--hover); }
 .menu button.danger { color: var(--error); }
