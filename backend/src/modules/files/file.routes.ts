@@ -290,12 +290,22 @@ fileRouter.post('/sync-google', async (req: AuthRequest, res, next) => {
       select: { id: true },
     })
 
+    // One broken account (expired token, Drive error) must not block
+    // syncing the rest; report it alongside the accounts that synced.
     const results = []
-    for (const account of accounts) results.push(await syncGoogleAppFolderFiles(account.id, req.user!.id))
+    const errors: { accountId: string; message: string }[] = []
+    for (const account of accounts) {
+      try {
+        results.push(await syncGoogleAppFolderFiles(account.id, req.user!.id))
+      } catch (error) {
+        errors.push({ accountId: account.id, message: error instanceof Error ? error.message : 'Sync failed.' })
+      }
+    }
 
     return res.json({
       status: 'ok',
       results,
+      errors,
     })
   } catch (error) {
     return next(error)

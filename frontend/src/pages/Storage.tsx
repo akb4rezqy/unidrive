@@ -11,6 +11,7 @@ const modes: Record<Policy['mode'], string> = { most_available: 'Most free space
 export default function Storage() {
   const [s, setS] = useState<Summary | null>(null); const [mode, setMode] = useState<Policy['mode']>('most_available'); const [msg, setMsg] = useState('')
   const [s3Open, setS3Open] = useState(false); const [s3Err, setS3Err] = useState(''); const [s3Busy, setS3Busy] = useState(false)
+  const [syncing, setSyncing] = useState(false)
   const load = useCallback(async () => {
     try {
       const [sum, pol] = await Promise.all([api<Summary>('/storage/summary'), api<{ policy: Policy }>('/storage/routing-policy')])
@@ -20,6 +21,18 @@ export default function Storage() {
   useEffect(() => { load() }, [load])
 
   const connect = async () => { try { window.location.href = (await api<{ url: string }>('/connected-accounts/google/connect-url')).url } catch (e) { setMsg((e as Error).message) } }
+  // Sync imports whatever is in the app folder on Drive right now:
+  // files moved there by hand, renames, and deletions done in Drive.
+  const syncDrive = async () => {
+    setSyncing(true)
+    try {
+      const r = await api<{ results: { created: number; updated: number; deleted: number; foldersCreated: number; foldersUpdated: number; foldersDeleted: number }[]; errors: { accountId: string; message: string }[] }>('/files/sync-google', { method: 'POST', json: {} })
+      const sum = (k: 'created' | 'updated' | 'deleted' | 'foldersCreated' | 'foldersUpdated' | 'foldersDeleted') => r.results.reduce((n, x) => n + x[k], 0)
+      const added = sum('created') + sum('foldersCreated'); const changed = sum('updated') + sum('foldersUpdated'); const removed = sum('deleted') + sum('foldersDeleted')
+      setMsg(`Sync done: ${added} added, ${changed} updated, ${removed} removed.${r.errors.length ? ` ${r.errors.length} account(s) failed: ${r.errors[0].message}` : ''}`)
+      load()
+    } catch (e) { setMsg((e as Error).message) } finally { setSyncing(false) }
+  }
   const disconnect = async (a: Account) => {
     if (!window.confirm(`Disconnect ${a.email}? Files on this account will no longer appear in UniDrive.`)) return
     try { await api(`/connected-accounts/${a.id}`, { method: 'DELETE' }); load() } catch (e) { setMsg((e as Error).message) }
@@ -50,7 +63,7 @@ export default function Storage() {
           <h2>Storage</h2>
           {s && <p className="muted">{formatBytes(s.usedBytes)} used of {formatBytes(s.totalBytes)} · {formatBytes(s.availableBytes)} free</p>}
         </div>
-        <div className="row-actions"><button className="btn ghost sm" onClick={() => setS3Open(true)}>Connect S3 bucket</button><button className="btn sm" onClick={connect}>Connect Google Drive</button></div>
+        <div className="row-actions">{s?.accounts.some((a) => a.provider === 'google_drive' && a.email !== 'Shared pool') && <button className="btn ghost sm" onClick={syncDrive} disabled={syncing}>{syncing ? 'Syncing…' : 'Sync Drive'}</button>}<button className="btn ghost sm" onClick={() => setS3Open(true)}>Connect S3 bucket</button><button className="btn sm" onClick={connect}>Connect Google Drive</button></div>
       </div>
       {msg && <div className="alert ok" role="status">{msg}</div>}
       {s && <div className="bar" role="progressbar" aria-valuenow={Math.round(pct(s.usedBytes, s.totalBytes))} aria-valuemin={0} aria-valuemax={100}><div style={{ width: `${pct(s.usedBytes, s.totalBytes)}%` }} /></div>}
