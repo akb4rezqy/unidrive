@@ -42,7 +42,7 @@ Only the contents of the app folder (`unidrive` in the root of each connected ac
 
 ![Files](docs/screenshots/files.webp)
 
-<p align="center"><i>All files, pooled from every connected account.</i></p>
+<p align="center"><i>All files with pinned folders on top, pooled from every connected account.</i></p>
 
 <table>
   <tr>
@@ -52,6 +52,14 @@ Only the contents of the app folder (`unidrive` in the root of each connected ac
   <tr>
     <td align="center"><i>Connected accounts and upload routing.</i></td>
     <td align="center"><i>Admin panel: registration, shared pool, quotas.</i></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/notes.webp" alt="Notes page" /></td>
+    <td width="50%"><img src="docs/screenshots/chat.webp" alt="Chat page" /></td>
+  </tr>
+  <tr>
+    <td align="center"><i>Personal notes with autosave.</i></td>
+    <td align="center"><i>Direct messages between users.</i></td>
   </tr>
 </table>
 
