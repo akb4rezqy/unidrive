@@ -19,6 +19,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.background
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
@@ -97,6 +101,21 @@ fun App(api: Api, session: Session, dark: Boolean, onTheme: (String?) -> Unit) {
 }
 
 @Composable
+fun LogoMark(size: androidx.compose.ui.unit.Dp) {
+    Box(
+        Modifier.size(size).background(Blue, RoundedCornerShape(size / 5)),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            "U",
+            color = Color.White,
+            fontWeight = FontWeight.ExtraBold,
+            fontSize = (size.value * 0.62f).sp
+        )
+    }
+}
+
+@Composable
 fun LoginScreen(api: Api, session: Session, onLogin: (User) -> Unit) {
     var server by remember { mutableStateOf(session.serverUrl) }
     var email by remember { mutableStateOf("") }
@@ -105,12 +124,14 @@ fun LoginScreen(api: Api, session: Session, onLogin: (User) -> Unit) {
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     Column(
-        Modifier.fillMaxSize().padding(24.dp),
+        Modifier.fillMaxSize().padding(horizontal = 24.dp),
         verticalArrangement = Arrangement.Center
     ) {
-        Text("UniDrive", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Blue)
+        LogoMark(56.dp)
+        Spacer(Modifier.height(16.dp))
+        Text("UniDrive", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(4.dp))
-        Text("All your cloud storage, in one drive.", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+        Text("All your cloud storage, in one drive.", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
         Spacer(Modifier.height(28.dp))
         OutlinedTextField(server, { server = it }, label = { Text("Server URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         Spacer(Modifier.height(12.dp))
@@ -133,6 +154,7 @@ fun LoginScreen(api: Api, session: Session, onLogin: (User) -> Unit) {
                 }
             },
             enabled = !busy && email.isNotBlank() && password.isNotBlank(),
+            shape = RoundedCornerShape(6.dp),
             modifier = Modifier.fillMaxWidth().height(48.dp)
         ) { Text(if (busy) "Signing in…" else "Sign in") }
     }
