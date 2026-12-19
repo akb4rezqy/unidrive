@@ -35,16 +35,16 @@ Only the contents of the app folder (`unidrive` in the root of each connected ac
 
 ## Screenshots
 
-![Files](docs/screenshots/files.png)
+![Files](docs/screenshots/files.webp)
 *All files, pooled from every connected account.*
 
-![Storage](docs/screenshots/storage.png)
+![Storage](docs/screenshots/storage.webp)
 *Connected accounts and how uploads are routed between them.*
 
-![Admin](docs/screenshots/admin.png)
+![Admin](docs/screenshots/admin.webp)
 *Admin panel: registration, shared pool, quotas, Google OAuth.*
 
-<img src="docs/screenshots/mobile.png" alt="UniDrive on a phone" width="320" />
+<img src="docs/screenshots/mobile.webp" alt="UniDrive on a phone" width="320" />
 
 *Mobile layout with bottom navigation.*
 
