@@ -296,3 +296,5 @@ label.row-actions { justify-content: flex-start; }
 .chat-time { font-size: 11px; opacity: .65; margin-top: 2px; }
 .chat-compose { display: flex; gap: 8px; }
 .chat-compose input { flex: 1; min-width: 0; }
+.list .item { position: relative; }
+.list .item:has(.menu) { z-index: 40; }
