@@ -80,6 +80,15 @@ export default function Files() {
   const input = useRef<HTMLInputElement>(null)
   const [inviting, setInviting] = useState<{ type: 'file' | 'folder'; id: string; name: string } | null>(null)
   const [moving, setMoving] = useState<FileItem[] | null>(null)
+  const [movingFolder, setMovingFolder] = useState<FileItem[] | null>(null)
+  const doMoveFolder = async (folderId: string | null, name: string) => {
+    if (!movingFolder) return
+    try {
+      await api('/files/batch', { method: 'PATCH', json: { fileIds: movingFolder.map((f) => f.id), folderId } })
+      toast(`${movingFolder.length} file(s) moved to ${name}.`)
+      setMovingFolder(null); setSel(new Set()); load()
+    } catch (e) { fail(e) }
+  }
   const [moveAccounts, setMoveAccounts] = useState<{ id: string; email: string; provider: string }[]>([])
   const [moveBusy, setMoveBusy] = useState(false)
   const openMove = async (filesToMove: FileItem[]) => {
@@ -241,6 +250,7 @@ export default function Files() {
         <div className="selbar" role="toolbar" aria-label="Actions for selected files">
           <span className="count">{sel.size} selected</span>
           <button className="btn ghost sm" onClick={saveZip}><Ico d={ICON.download} />Download ZIP</button>
+          <button className="btn ghost sm" onClick={() => setMovingFolder(files.filter((f) => sel.has(f.id) && !f.shared))}><Ico d={ICON.open} />Move to folder</button>
           <button className="btn ghost sm" onClick={() => openMove(files.filter((f) => sel.has(f.id) && !f.shared))}><Ico d={ICON.moveAccount} />Move to account</button>
           <button className="btn ghost sm danger" onClick={() => removeFiles([...sel])}><Ico d={ICON.trash} />Move to trash</button>
           <button className="btn ghost sm" onClick={() => setSel(new Set())}>Clear</button>
@@ -304,6 +314,7 @@ export default function Files() {
                 { label: 'Copy link', icon: ICON.link, run: () => share(f) },
                 { label: 'Invite', icon: ICON.invite, run: () => setInviting({ type: 'file' as const, id: f.id, name: f.name }) },
                 { label: 'Rename', icon: ICON.rename, run: () => setRenaming({ kind: 'files' as const, id: f.id, name: f.name }) },
+                { label: 'Move to folder', icon: ICON.open, run: () => setMovingFolder([f]) },
                 { label: 'Move to account', icon: ICON.moveAccount, run: () => openMove([f]) },
                 { label: 'Delete', icon: ICON.trash, danger: true, sep: true, run: () => removeFiles([f.id]) },
               ] : []),
@@ -368,6 +379,20 @@ export default function Files() {
             <p className="muted small">The file is copied to the target account, then the original is moved to that account's trash. Large files take a while.</p>
             <div className="dialog-actions">
               <button className="btn ghost sm" onClick={() => setMoving(null)}>Cancel</button>
+            </div>
+          </div>
+        </Dialog>
+      )}
+      {movingFolder && (
+        <Dialog title="Move to folder" onClose={() => setMovingFolder(null)}>
+          <div style={{ display: 'grid', gap: 10 }}>
+            <p className="muted">Move <strong>{movingFolder.length === 1 ? movingFolder[0].name : `${movingFolder.length} files`}</strong> to:</p>
+            <button className="btn ghost" onClick={() => doMoveFolder(null, 'All files')}>All files (root)</button>
+            {folders.filter((f) => !f.shared).map((f) => (
+              <button key={f.id} className="btn ghost" onClick={() => doMoveFolder(f.id, f.name)}>{f.name}</button>
+            ))}
+            <div className="dialog-actions">
+              <button className="btn ghost sm" onClick={() => setMovingFolder(null)}>Cancel</button>
             </div>
           </div>
         </Dialog>
