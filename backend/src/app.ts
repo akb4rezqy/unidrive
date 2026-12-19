@@ -4,6 +4,7 @@ import { env } from './config/env.js'
 import { errorMiddleware } from './middleware/error.middleware.js'
 import { authRouter } from './modules/auth/auth.routes.js'
 import { notesRouter } from './modules/notes/notes.routes.js'
+import { chatRouter } from './modules/chat/chat.routes.js'
 import { providerConfigRouter } from './modules/provider-configs/provider-config.routes.js'
 import { connectedAccountRouter } from './modules/connected-accounts/connected-account.routes.js'
 import { storageRouter } from './modules/storage/storage.routes.js'
@@ -35,6 +36,7 @@ app.use('/uploads', uploadRouter)
 app.use('/files', fileRouter)
 app.use('/folders', folderRouter)
 app.use('/notes', notesRouter)
+app.use('/chat', chatRouter)
 app.use('/invites', inviteRouter)
 app.use('/audit-logs', auditLogRouter)
 app.use('/system', systemRouter)

@@ -287,3 +287,12 @@ label.row-actions { justify-content: flex-start; }
   .notes-layout { grid-template-columns: minmax(0, 1fr); }
   .notes-list { max-height: none; }
 }
+
+.chat-panel { display: grid; gap: 12px; min-height: 480px; grid-template-rows: auto minmax(0, 1fr) auto; }
+.chat-head { display: flex; gap: 8px; align-items: baseline; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
+.chat-messages { display: grid; gap: 8px; align-content: start; overflow: auto; max-height: calc(100vh - 340px); padding-right: 4px; }
+.chat-bubble { max-width: 75%; padding: 8px 12px; border-radius: 6px; background: var(--hover); justify-self: start; white-space: pre-wrap; word-break: break-word; }
+.chat-bubble.mine { background: var(--primary); color: #fff; justify-self: end; }
+.chat-time { font-size: 11px; opacity: .65; margin-top: 2px; }
+.chat-compose { display: flex; gap: 8px; }
+.chat-compose input { flex: 1; min-width: 0; }

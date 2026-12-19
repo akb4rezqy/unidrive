@@ -28,6 +28,8 @@ model User {
   filePreviewTokens FilePreviewToken[]
   folders        Folder[]
   notes          Note[]
+  sentMessages   Message[] @relation("SentMessages")
+  receivedMessages Message[] @relation("ReceivedMessages")
   uploadSessions UploadSession[]
   auditLogs      AuditLog[]
   workspaceInvitesSent WorkspaceInvite[] @relation("WorkspaceInvitesSent")
@@ -374,4 +376,18 @@ model Note {
 
   @@index([userId])
   @@map("notes")
+}
+
+model Message {
+  id         String   @id @default(uuid()) @db.Char(36)
+  fromUserId String   @map("from_user_id") @db.Char(36)
+  toUserId   String   @map("to_user_id") @db.Char(36)
+  body       String   @db.Text
+  createdAt  DateTime @default(now()) @map("created_at")
+  fromUser   User     @relation("SentMessages", fields: [fromUserId], references: [id], onDelete: Cascade)
+  toUser     User     @relation("ReceivedMessages", fields: [toUserId], references: [id], onDelete: Cascade)
+
+  @@index([fromUserId])
+  @@index([toUserId])
+  @@map("messages")
 }
