@@ -33,7 +33,7 @@ export default function Admin() {
     if (!file) return
     if (!window.confirm('Restore the database from this file? All current data will be replaced and the server will restart.')) return
     const form = new FormData(); form.append('file', file)
-    try { await api('/system/restore', { method: 'POST', body: form }); setMsg('Database restored. The server will restart in a few seconds.') } catch (e) { setMsg((e as Error).message) }
+    try { await api('/system/restore', { method: 'POST', body: form }); setMsg('Backup restored.') } catch (e) { setMsg((e as Error).message) }
   }
 
   return (
@@ -58,7 +58,7 @@ export default function Admin() {
         <div className="card">
           <h3>Database backup</h3>
           <div className="row-actions">
-            <button className="btn ghost sm" onClick={() => download('/system/backup', 'unidrive-backup.db').catch((e) => setMsg(e.message))}>Download backup</button>
+            <button className="btn ghost sm" onClick={() => download('/system/backup', 'unidrive-backup.json').catch((e) => setMsg(e.message))}>Download backup</button>
             <label className="btn ghost sm" style={{ cursor: 'pointer' }}>Restore from file<input type="file" hidden onChange={(e) => restore(e.target.files?.[0])} /></label>
           </div>
         </div>

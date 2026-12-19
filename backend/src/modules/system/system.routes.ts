@@ -1,7 +1,5 @@
 import { Router } from 'express'
 import { z } from 'zod'
-import path from 'path'
-import fs from 'fs'
 import { requireAdmin, requireAuth } from '../../middleware/auth.middleware.js'
 import { prisma } from '../../config/prisma.js'
 import { decryptText, encryptText } from '../../utils/crypto.js'
@@ -191,121 +189,78 @@ systemRouter.post('/google-config', async (req, res, next) => {
   }
 })
 
-systemRouter.get('/backup', (req, res, next) => {
+// Backup is a JSON dump of every table (the database is MySQL, there is no
+// database file to download). Restore replaces all rows with the dump.
+async function listTables(): Promise<string[]> {
+  const rows = await prisma.$queryRawUnsafe<{ TABLE_NAME: string }[]>(
+    "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME <> '_prisma_migrations' ORDER BY TABLE_NAME",
+  )
+  return rows.map((r) => r.TABLE_NAME)
+}
+
+systemRouter.get('/backup', async (req, res, next) => {
   try {
-    const dbPath = getDatabaseFilePath()
-    if (!fs.existsSync(dbPath)) {
-      return res.status(404).json({ code: 'NOT_FOUND', message: 'Database file not found.' })
+    const tables: Record<string, unknown[]> = {}
+    for (const table of await listTables()) {
+      tables[table] = await prisma.$queryRawUnsafe<unknown[]>('SELECT * FROM `' + table + '`')
     }
-    res.setHeader('Content-Disposition', 'attachment; filename=unidrive-backup.db')
-    res.setHeader('Content-Type', 'application/octet-stream')
-    const fileStream = fs.createReadStream(dbPath)
-    fileStream.pipe(res)
-  } catch (error) {
-    return next(error)
-  }
+    const payload = JSON.stringify({ app: 'unidrive', version: 1, exportedAt: new Date().toISOString(), tables },
+      (_key, value) => (typeof value === 'bigint' ? { __bigint: value.toString() } : value))
+    res.setHeader('Content-Disposition', 'attachment; filename=unidrive-backup.json')
+    res.setHeader('Content-Type', 'application/json')
+    return res.send(payload)
+  } catch (error) { return next(error) }
 })
 
 systemRouter.post('/restore', (req, res, next) => {
-  try {
-    const contentType = req.headers['content-type']
-    if (!contentType?.includes('multipart/form-data')) {
-      return res.status(400).json({ code: 'BAD_REQUEST', message: 'multipart/form-data required.' })
-    }
-
-    const busboy = Busboy({ headers: req.headers, limits: { files: 1 } })
-    let fileReceived = false
-
-    busboy.on('file', (name, fileStream, info) => {
-      fileReceived = true
-      const dbPath = getDatabaseFilePath()
-      const tempDbPath = dbPath + '.tmp'
-      const writeStream = fs.createWriteStream(tempDbPath)
-
-      fileStream.pipe(writeStream)
-
-      writeStream.on('finish', async () => {
-        try {
-          // Disconnect prisma client first to release database lock
-          await prisma.$disconnect()
-
-          // Replace old database file with restored database file
-          fs.renameSync(tempDbPath, dbPath)
-
-          res.json({
-            status: 'success',
-            message: 'Database restored successfully. Server will restart in 2 seconds.'
-          })
-
-          // Graceful exit after response is sent
-          setTimeout(() => {
-            console.log('Database restored. Exiting to allow PM2 restart.')
-            process.exit(0)
-          }, 2000)
-
-        } catch (err: any) {
-          if (fs.existsSync(tempDbPath)) {
-            try { fs.unlinkSync(tempDbPath) } catch {}
-          }
-          console.error('Failed to restore database:', err)
-          return res.status(500).json({
-            code: 'RESTORE_FAILED',
-            message: 'Failed to restore database.',
-            error: err.message
-          })
-        }
-      })
-
-      writeStream.on('error', (err) => {
-        if (fs.existsSync(tempDbPath)) {
-          try { fs.unlinkSync(tempDbPath) } catch {}
-        }
-        console.error('Write error on temp DB:', err)
-        return res.status(500).json({
-          code: 'WRITE_ERROR',
-          message: 'Failed to write temporary database file.',
-          error: err.message
-        })
-      })
-    })
-
-    busboy.on('error', (err) => {
-      console.error('Busboy error:', err)
-      if (!res.headersSent) {
-        next(err)
-      }
-    })
-
-    busboy.on('finish', () => {
-      if (!fileReceived && !res.headersSent) {
-        return res.status(400).json({ code: 'BAD_REQUEST', message: 'No file uploaded.' })
-      }
-    })
-
-    req.pipe(busboy)
-  } catch (error) {
-    return next(error)
+  const contentType = req.headers['content-type']
+  if (!contentType?.includes('multipart/form-data')) {
+    return res.status(400).json({ code: 'BAD_REQUEST', message: 'multipart/form-data required.' })
   }
+  const busboy = Busboy({ headers: req.headers, limits: { files: 1, fileSize: 100 * 1024 * 1024 } })
+  let received = false
+  busboy.on('file', (_name, fileStream) => {
+    received = true
+    const chunks: Buffer[] = []
+    fileStream.on('data', (chunk: Buffer) => chunks.push(chunk))
+    fileStream.on('end', async () => {
+      try {
+        const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'), (_key, value) =>
+          value && typeof value === 'object' && '__bigint' in value ? BigInt(value.__bigint) : value)
+        if (parsed?.app !== 'unidrive' || typeof parsed.tables !== 'object') {
+          return res.status(400).json({ code: 'BAD_BACKUP', message: 'That file is not a UniDrive backup.' })
+        }
+        const known = new Set(await listTables())
+        const entries = Object.entries(parsed.tables as Record<string, Record<string, unknown>[]>)
+          .filter(([table]) => known.has(table))
+        await prisma.$executeRawUnsafe('SET FOREIGN_KEY_CHECKS = 0')
+        try {
+          for (const [table, rows] of entries) {
+            await prisma.$executeRawUnsafe('DELETE FROM `' + table + '`')
+            for (const row of rows) {
+              const columns = Object.keys(row)
+              if (!columns.length) continue
+              const placeholders = columns.map(() => '?').join(', ')
+              await prisma.$executeRawUnsafe(
+                'INSERT INTO `' + table + '` (' + columns.map((c) => '`' + c + '`').join(', ') + ') VALUES (' + placeholders + ')',
+                ...columns.map((c) => row[c] instanceof Date ? row[c] : typeof row[c] === 'object' && row[c] !== null && !(row[c] instanceof Date) && !Buffer.isBuffer(row[c]) ? JSON.stringify(row[c]) : row[c]),
+              )
+            }
+          }
+        } finally {
+          await prisma.$executeRawUnsafe('SET FOREIGN_KEY_CHECKS = 1')
+        }
+        return res.json({ status: 'success', message: 'Backup restored.' })
+      } catch (err: any) {
+        console.error('Restore failed:', err)
+        if (!res.headersSent) return res.status(500).json({ code: 'RESTORE_FAILED', message: 'Failed to restore backup.', error: err.message })
+      }
+    })
+  })
+  busboy.on('error', (err) => { if (!res.headersSent) next(err) })
+  busboy.on('finish', () => {
+    if (!received && !res.headersSent) res.status(400).json({ code: 'BAD_REQUEST', message: 'No backup file received.' })
+  })
+  req.pipe(busboy)
 })
 
-function getDatabaseFilePath(): string {
-  const dbUrl = process.env.DATABASE_URL || 'file:./dev.db'
-  let cleanPath = dbUrl.replace(/^(sqlite|file):/, '')
-
-  if (cleanPath.includes('?')) {
-    cleanPath = cleanPath.split('?')[0]
-  }
-
-  if (!path.isAbsolute(cleanPath)) {
-    let baseDir = path.resolve(process.cwd(), 'prisma')
-    if (!fs.existsSync(baseDir)) {
-      baseDir = path.resolve(process.cwd(), 'backend', 'prisma')
-    }
-    if (!fs.existsSync(baseDir)) {
-      baseDir = path.resolve(process.cwd(), '..', 'backend', 'prisma')
-    }
-    return path.resolve(baseDir, cleanPath)
-  }
-
-  return cleanPath
-}
