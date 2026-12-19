@@ -26,14 +26,16 @@ Only the contents of the app folder (`unidrive` in the root of each connected ac
 - Pool multiple Google Drive accounts and S3 buckets, with upload routing to the account with room
 - Admin panel: open/close registration, a registration quota (how many new accounts may sign up), and per-user storage quotas
 - Shared pool: let regular users upload into the admin's connected accounts instead of connecting their own, capped by their storage quota
-- Invite sharing: give another user read-only access to a file or folder; it appears directly in their file list, no link needed
-- Public share links per file
+- Invite sharing: pick a registered user from a list and give them read-only access to a file or folder; it appears directly in their file list, no link needed
+- Public share links per file, revocable from the Shared page
 - Resumable chunked uploads for large files, with per-chunk retries
-- Trash with restore and permanent delete (mirrored to Google Drive's trash)
-- API keys and an activity log
+- Move files between folders, or between connected Google accounts, one at a time or in bulk from the selection bar
 - Pin up to 4 folders to a grid at the top of the file list
 - Notes page: personal notes with autosave, stored per user
-- Chat page: direct messages between registered users
+- Chat page: direct messages between registered users, with timestamps
+- Trash with restore and permanent delete (mirrored to Google Drive's trash)
+- Database backup and restore from the Admin panel (JSON export of every table, validated and restored in one transaction)
+- API keys for scripted uploads, plus an activity log
 - Light and dark themes, switched under Settings → Appearance
 
 ## Screenshots
