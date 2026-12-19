@@ -11,6 +11,8 @@ const statusLabel: Record<string, string> = { pending: 'Pending sign-up', accept
 
 export function InviteDialog({ target, onClose, onDone }: { target: { type: 'file' | 'folder'; id: string; name: string }; onClose: () => void; onDone: (m: string) => void }) {
   const [error, setError] = useState(''); const [busy, setBusy] = useState(false)
+  const [users, setUsers] = useState<{ id: string; name: string; email: string }[] | null>(null)
+  useEffect(() => { api<{ users: { id: string; name: string; email: string }[] }>('/invites/users').then((r) => setUsers(r.users)).catch(() => setUsers([])) }, [])
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault(); setBusy(true); setError('')
     const f = Object.fromEntries(new FormData(e.currentTarget)) as { email: string; role: string }
@@ -21,11 +23,17 @@ export function InviteDialog({ target, onClose, onDone }: { target: { type: 'fil
     <Dialog title={`Share “${target.name}”`} onClose={onClose}>
       <form onSubmit={submit} style={{ display: 'grid', gap: 16 }}>
         {error && <div className="alert" role="alert">{error}</div>}
-        <div className="field"><label htmlFor="inv-email">Recipient email</label><input id="inv-email" name="email" type="email" required autoFocus /></div>
+        <div className="field"><label htmlFor="inv-email">Recipient</label>
+          {users === null
+            ? <select id="inv-email" disabled><option>Loading users…</option></select>
+            : users.length
+              ? <select id="inv-email" name="email" required autoFocus>{users.map((u) => <option key={u.id} value={u.email}>{u.name} ({u.email})</option>)}</select>
+              : <p className="muted small">No other registered users yet. Ask them to create an account first.</p>}
+        </div>
         <div className="field"><label htmlFor="inv-role">Access</label>
           <select id="inv-role" name="role" defaultValue="viewer"><option value="viewer">Viewer</option><option value="editor">Editor</option></select></div>
         <p className="muted small">{target.type === 'folder' ? 'The recipient also sees everything inside, including subfolders.' : 'The recipient sees this file in their All files.'}</p>
-        <button className="btn" disabled={busy}>{busy ? 'Sending…' : 'Share'}</button>
+        <button className="btn" disabled={busy || !users?.length}>{busy ? 'Sending…' : 'Share'}</button>
       </form>
     </Dialog>
   )

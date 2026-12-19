@@ -6,6 +6,19 @@ import { requireAuth, type AuthRequest } from '../../middleware/auth.middleware.
 export const inviteRouter = Router()
 inviteRouter.use(requireAuth)
 
+// Registered users the inviter can pick from, so sharing does not need a
+// hand-typed email. Only name and email, never the inviter themself.
+inviteRouter.get('/users', async (req: AuthRequest, res, next) => {
+  try {
+    const users = await prisma.user.findMany({
+      where: { id: { not: req.user!.id }, status: 'active' },
+      select: { id: true, name: true, email: true },
+      orderBy: { name: 'asc' },
+    })
+    return res.json({ users })
+  } catch (error) { return next(error) }
+})
+
 const inviteSchema = z.object({ email: z.string().email(), role: z.enum(['viewer', 'editor']).default('viewer'), targetType: z.enum(['file', 'folder']), targetId: z.string().min(1) })
 
 type InviteRecord = { id: string; inviterId: string; inviteeEmail: string; targetType: string; targetId: string; role: string; status: string; revokedAt: Date | null; acceptedAt: Date | null; createdAt: Date; updatedAt: Date }
