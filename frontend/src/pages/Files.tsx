@@ -34,6 +34,7 @@ const ICON = {
   trash: 'M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m3 0-1 13a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1L6 7',
   open: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
   info: 'M12 11v6M12 7.5h.01M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z',
+  moveAccount: 'M4 8h13m0 0-3.5-3.5M17 8l-3.5 3.5M20 16H7m0 0 3.5 3.5M7 16l3.5-3.5',
 }
 
 type MenuItem = { label: string; icon: string; danger?: boolean; sep?: boolean; run: () => void }
@@ -78,6 +79,25 @@ export default function Files() {
   const [confirming, setConfirming] = useState<{ text: string; run: () => Promise<void> } | null>(null)
   const input = useRef<HTMLInputElement>(null)
   const [inviting, setInviting] = useState<{ type: 'file' | 'folder'; id: string; name: string } | null>(null)
+  const [moving, setMoving] = useState<FileItem | null>(null)
+  const [moveAccounts, setMoveAccounts] = useState<{ id: string; email: string; provider: string }[]>([])
+  const [moveBusy, setMoveBusy] = useState(false)
+  const openMove = async (f: FileItem) => {
+    setMoving(f)
+    try {
+      const r = await api<{ accounts: { id: string; email: string; provider: string }[] }>('/storage/summary')
+      setMoveAccounts(r.accounts.filter((a) => a.provider === 'google_drive' && a.email !== f.connectedAccount?.email))
+    } catch (e) { fail(e) }
+  }
+  const doMove = async (accountId: string) => {
+    if (!moving) return
+    setMoveBusy(true)
+    try {
+      const r = await api<{ account: { email: string } }>(`/files/${moving.id}/move-account`, { method: 'POST', json: { accountId } })
+      toast(`"${moving.name}" moved to ${r.account.email}.`)
+      setMoving(null); load()
+    } catch (e) { fail(e) } finally { setMoveBusy(false) }
+  }
   const [details, setDetails] = useState<{ title: string; rows: [string, string][] } | null>(null)
 
   const toast = (m: string) => { setMsg(m); setTimeout(() => setMsg(''), 4000) }
@@ -280,6 +300,7 @@ export default function Files() {
                 { label: 'Copy link', icon: ICON.link, run: () => share(f) },
                 { label: 'Invite', icon: ICON.invite, run: () => setInviting({ type: 'file' as const, id: f.id, name: f.name }) },
                 { label: 'Rename', icon: ICON.rename, run: () => setRenaming({ kind: 'files' as const, id: f.id, name: f.name }) },
+                { label: 'Move to account', icon: ICON.moveAccount, run: () => openMove(f) },
                 { label: 'Delete', icon: ICON.trash, danger: true, sep: true, run: () => removeFiles([f.id]) },
               ] : []),
             ]} />
@@ -328,6 +349,21 @@ export default function Files() {
             </dl>
             <div className="dialog-actions">
               <button className="btn sm" autoFocus onClick={() => setDetails(null)}>Done</button>
+            </div>
+          </div>
+        </Dialog>
+      )}
+      {moving && (
+        <Dialog title="Move to account" onClose={() => setMoving(null)}>
+          <div style={{ display: 'grid', gap: 14 }}>
+            <p className="muted">Move <strong>{moving.name}</strong> from {moving.connectedAccount?.email ?? 'its account'} to:</p>
+            {moveAccounts.length === 0 && <p className="muted">No other Google account connected.</p>}
+            {moveAccounts.map((a) => (
+              <button key={a.id} className="btn ghost" disabled={moveBusy} onClick={() => doMove(a.id)}>{moveBusy ? 'Moving…' : a.email}</button>
+            ))}
+            <p className="muted small">The file is copied to the target account, then the original is moved to that account's trash. Large files take a while.</p>
+            <div className="dialog-actions">
+              <button className="btn ghost sm" onClick={() => setMoving(null)}>Cancel</button>
             </div>
           </div>
         </Dialog>

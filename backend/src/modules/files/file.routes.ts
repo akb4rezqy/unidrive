@@ -6,7 +6,7 @@ import { sharedWithMe, fileAccessWhere } from '../invites/shared-access.js'
 import { env } from '../../config/env.js'
 import { requireAuth, type AuthRequest } from '../../middleware/auth.middleware.js'
 import { hashToken, randomToken } from '../../utils/crypto.js'
-import { getAuthedGoogleClient, isGoogleNotFound, moveGoogleFileToAppFolder, moveGoogleFileToFolder, setGoogleFileTrashed, syncGoogleAppFolderFiles, syncGoogleQuota } from '../google/google.service.js'
+import { getAuthedGoogleClient, isGoogleNotFound, moveGoogleFileToAppFolder, moveGoogleFileToFolder, setGoogleFileTrashed, ensureGoogleAppFolder, syncGoogleAppFolderFiles, syncGoogleQuota } from '../google/google.service.js'
 import { deleteS3Object, syncS3Quota, createS3Client, getS3ConfigForAccount } from '../s3/s3.service.js'
 import { streamProviderFile } from './stream-file.js'
 import { googleDownloadExportMimeTypes, normalizeHeaders, withExtension } from './stream-google-file.js'
@@ -435,6 +435,52 @@ fileRouter.get('/:id/view-url', async (req: AuthRequest, res, next) => {
   } catch (error) {
     return next(error)
   }
+})
+
+// Move a file to another connected Google account: stream it from the
+// source account into the target account's app folder, point the row at
+// the new copy, then trash the original. The virtual folder placement is
+// kept; sync preserves it when the folder lives on a different account.
+fileRouter.post('/:id/move-account', async (req: AuthRequest, res, next) => {
+  try {
+    const body = z.object({ accountId: z.string().min(1) }).parse(req.body)
+    const file = await prisma.file.findFirstOrThrow({
+      where: { id: String(req.params.id), userId: req.user!.id, status: 'active' },
+      include: { connectedAccount: true },
+    })
+    if (file.provider !== 'google_drive') {
+      return res.status(400).json({ code: 'UNSUPPORTED_PROVIDER', message: 'Only Google Drive files can move between accounts.' })
+    }
+    if (file.connectedAccountId === body.accountId) {
+      return res.status(400).json({ code: 'SAME_ACCOUNT', message: 'The file is already on that account.' })
+    }
+    const target = await prisma.connectedAccount.findFirst({
+      where: { id: body.accountId, userId: file.connectedAccount.userId, provider: 'google_drive', status: 'connected' },
+    })
+    if (!target) return res.status(404).json({ code: 'ACCOUNT_NOT_FOUND', message: 'Target account not found.' })
+
+    const sourceDrive = google.drive({ version: 'v3', auth: await getAuthedGoogleClient(file.connectedAccount) })
+    const targetDrive = google.drive({ version: 'v3', auth: await getAuthedGoogleClient(target) })
+    const download = await sourceDrive.files.get(
+      { fileId: file.providerFileId, alt: 'media' },
+      { responseType: 'stream' },
+    )
+    const appFolderId = await ensureGoogleAppFolder(target)
+    const uploaded = await targetDrive.files.create({
+      requestBody: { name: file.name, parents: [appFolderId] },
+      media: { mimeType: file.mimeType, body: download.data as unknown as Readable },
+      fields: 'id,size',
+    })
+    if (!uploaded.data.id) throw new Error('Upload to target account returned no file id.')
+    await prisma.file.update({
+      where: { id: file.id },
+      data: { connectedAccountId: target.id, providerFileId: uploaded.data.id },
+    })
+    await setGoogleFileTrashed(file.connectedAccount, file.providerFileId, true).catch(() => undefined)
+    syncGoogleQuota(file.connectedAccountId).catch(() => undefined)
+    syncGoogleQuota(target.id).catch(() => undefined)
+    return res.json({ ok: true, account: { id: target.id, email: target.email } })
+  } catch (error) { return next(error) }
 })
 
 fileRouter.get('/:id/download', async (req: AuthRequest, res, next) => {
