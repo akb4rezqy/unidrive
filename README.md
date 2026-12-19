@@ -1,4 +1,21 @@
-# UniDrive
+<p align="center">
+  <img src="docs/logo.svg" alt="UniDrive logo" width="96" height="96" />
+</p>
+
+<h1 align="center">UniDrive</h1>
+
+<p align="center">
+  <b>All your cloud storage, in one drive.</b>
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img alt="License: Apache 2.0" src="https://img.shields.io/badge/license-Apache%202.0-1b4dd8" /></a>
+  <img alt="Docker ready" src="https://img.shields.io/badge/docker-ready-2496ED?logo=docker&logoColor=white" />
+  <img alt="Node.js 20+" src="https://img.shields.io/badge/node-20%2B-339933?logo=node.js&logoColor=white" />
+  <img alt="MySQL 8+" src="https://img.shields.io/badge/mysql-8%2B-4479A1?logo=mysql&logoColor=white" />
+  <img alt="React 18" src="https://img.shields.io/badge/react-18-61DAFB?logo=react&logoColor=black" />
+  <img alt="TypeScript" src="https://img.shields.io/badge/typescript-5-3178C6?logo=typescript&logoColor=white" />
+</p>
 
 UniDrive pools several Google Drive accounts (and S3-compatible buckets) behind one self-hosted file manager. Connect the accounts, and uploads are routed to whichever account still has space. The quotas are not merged on Google's side: each file is stored whole on a single account, so the largest file you can upload is 5 GB, and a file always lives on exactly one connected account.
 
