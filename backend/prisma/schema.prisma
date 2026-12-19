@@ -27,6 +27,7 @@ model User {
   fileShares     FileShare[]
   filePreviewTokens FilePreviewToken[]
   folders        Folder[]
+  notes          Note[]
   uploadSessions UploadSession[]
   auditLogs      AuditLog[]
   workspaceInvitesSent WorkspaceInvite[] @relation("WorkspaceInvitesSent")
@@ -360,4 +361,17 @@ model AppSetting {
   updatedAt DateTime @updatedAt @map("updated_at")
 
   @@map("app_settings")
+}
+
+model Note {
+  id        String   @id @default(uuid()) @db.Char(36)
+  userId    String   @map("user_id") @db.Char(36)
+  title     String   @default("") @db.VarChar(191)
+  body      String   @db.Text
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("notes")
 }

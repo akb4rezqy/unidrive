@@ -4,6 +4,7 @@ import { api, session, type User } from './api'
 import { Login, Register } from './pages/Auth'
 import Files from './pages/Files'
 import Trash from './pages/Trash'
+import Notes from './pages/Notes'
 import Storage from './pages/Storage'
 import Share from './pages/Share'
 import Settings from './pages/Settings'
@@ -31,6 +32,7 @@ const navIcon = (d: string) => (
 const NAV = [
   { to: '/', label: 'Files', end: true, icon: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z' },
   { to: '/shared', label: 'Shared', icon: 'M8 12a3 3 0 1 0 0-.01M16 5.5a3 3 0 1 0 0-.01M16 18.5a3 3 0 1 0 0-.01M10.7 10.8l2.6-3.6M10.7 13.2l2.6 3.6' },
+  { to: '/notes', label: 'Notes', icon: 'M6 3h9l5 5v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM14 3v6h6M9 13h6M9 17h6' },
   { to: '/trash', label: 'Trash', icon: 'M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m3 0-1 13a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1L6 7' },
   { to: '/storage', label: 'Storage', icon: 'M12 3c4.97 0 9 1.34 9 3s-4.03 3-9 3-9-1.34-9-3 4.03-3 9-3zM3 6v12c0 1.66 4.03 3 9 3s9-1.34 9-3V6M3 12c0 1.66 4.03 3 9 3s9-1.34 9-3' },
   { to: '/settings', label: 'Settings', icon: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z' },
@@ -110,6 +112,7 @@ export default function App() {
           <Route path="/shared" element={<Shell user={user} onLogout={logout}><Share /></Shell>} />
           <Route path="/settings" element={<Shell user={user} onLogout={logout}><Settings /></Shell>} />
           <Route path="/admin" element={<Shell user={user} onLogout={logout}><Admin /></Shell>} />
+          <Route path="/notes" element={<Shell user={user} onLogout={logout}><Notes /></Shell>} />
           <Route path="/trash" element={<Shell user={user} onLogout={logout}><Trash /></Shell>} />
           <Route path="/storage" element={<Shell user={user} onLogout={logout}><Storage /></Shell>} />
           <Route path="/google-connected" element={<Shell user={user} onLogout={logout}><GoogleConnected /></Shell>} />

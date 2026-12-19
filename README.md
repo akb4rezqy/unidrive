@@ -31,6 +31,7 @@ Only the contents of the app folder (`unidrive` in the root of each connected ac
 - Resumable chunked uploads for large files, with per-chunk retries
 - Trash with restore and permanent delete (mirrored to Google Drive's trash)
 - API keys and an activity log
+- Notes page: personal notes with autosave, stored per user
 - Light and dark themes, switched under Settings → Appearance
 
 ## Screenshots
