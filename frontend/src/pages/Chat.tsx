@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, formatDate, type User } from '../api'
+import { api, type User } from '../api'
 
 type ChatUser = { id: string; name: string; email: string }
 type Message = { id: string; fromUserId: string; toUserId: string; body: string; createdAt: string }
@@ -72,7 +72,7 @@ export default function Chat() {
                 {messages.map((m) => (
                   <div key={m.id} className={`chat-bubble${m.fromUserId === me?.id ? ' mine' : ''}`}>
                     <div>{m.body}</div>
-                    <div className="chat-time">{formatDate(m.createdAt)}</div>
+                    <div className="chat-time">{new Date(m.createdAt).toLocaleString('en-US', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false })}</div>
                   </div>
                 ))}
                 <div ref={bottomRef} />
