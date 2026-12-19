@@ -1,0 +1,82 @@
+# UniDrive
+
+UniDrive pools several Google Drive accounts (and S3-compatible buckets) behind one self-hosted file manager. Connect the accounts, and uploads are routed to whichever account still has space. The quotas are not merged on Google's side: each file is stored whole on a single account, so the largest file you can upload is 5 GB, and a file always lives on exactly one connected account.
+
+Only the contents of the app folder (`unidrive` in the root of each connected account) are shown in the web UI. Files that already exist elsewhere in a connected Drive do not appear, although their space still counts against that account's quota. Move a file into the app folder and run Sync to make it show up.
+
+## Features
+
+- Pool multiple Google Drive accounts and S3 buckets, with upload routing to the account with room
+- Admin panel: open/close registration, a registration quota (how many new accounts may sign up), and per-user storage quotas
+- Shared pool: let regular users upload into the admin's connected accounts instead of connecting their own, capped by their storage quota
+- Invite sharing: give another user read-only access to a file or folder; it appears directly in their file list, no link needed
+- Public share links per file
+- Resumable chunked uploads for large files, with per-chunk retries
+- Trash with restore and permanent delete (mirrored to Google Drive's trash)
+- API keys and an activity log
+- Light and dark themes, switched under Settings → Appearance
+
+## Screenshots
+
+![Files](docs/screenshots/files.png)
+*All files, pooled from every connected account.*
+
+![Storage](docs/screenshots/storage.png)
+*Connected accounts and how uploads are routed between them.*
+
+![Admin](docs/screenshots/admin.png)
+*Admin panel: registration, shared pool, quotas, Google OAuth.*
+
+<img src="docs/screenshots/mobile.png" alt="UniDrive on a phone" width="320" />
+
+*Mobile layout with bottom navigation.*
+
+## Quick start (Docker Compose)
+
+```sh
+cp .env.docker.example .env
+```
+
+Edit `.env` and replace every default secret: `MYSQL_ROOT_PASSWORD`, `MYSQL_PASSWORD`, `JWT_ACCESS_SECRET`, and `TOKEN_ENCRYPTION_KEY` (a 32-byte value). Then:
+
+```sh
+docker compose up -d --build
+```
+
+Open http://localhost:5173 and create an account. The first account on a fresh install becomes the admin. After that, registration can be opened or closed from the Admin panel.
+
+The frontend container serves the web UI and proxies `/api` to the backend, so everything runs on one origin (port 5173). By default both ports bind to `127.0.0.1` only.
+
+## Google OAuth setup
+
+UniDrive needs your own Google OAuth client to connect Drive accounts:
+
+1. In [Google Cloud Console](https://console.cloud.google.com/), create a project and enable the **Google Drive API**.
+2. Configure the OAuth consent screen: user type **External**, and add these scopes:
+   - `https://www.googleapis.com/auth/drive`
+   - `https://www.googleapis.com/auth/userinfo.email`
+   - `https://www.googleapis.com/auth/userinfo.profile`
+3. Publish the consent screen to **Production**. In Testing mode, Google expires refresh tokens after 7 days and connected accounts keep disconnecting. The "unverified app" warning during sign-in is expected for a personal deployment; you do not need to submit the verification form.
+4. Create an OAuth client ID (type: Web application) with:
+   - Authorized JavaScript origin: `http://localhost:5173` (or your public URL)
+   - Authorized redirect URI: `http://localhost:5173/api/connected-accounts/google/callback` (adjust the host to your public URL)
+5. Enter the client ID and client secret in UniDrive under **Admin → Google OAuth** (or set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `GOOGLE_REDIRECT_URI` in `.env` before first start).
+
+Then connect accounts from the Storage page. The Google account that owns the Cloud project does not have to be one of the pooled accounts; pick whichever account you want to add at the Google sign-in step.
+
+## Reverse proxy
+
+Publish only the frontend port (5173). The backend port (4000) does not need to be reachable from outside: the frontend's nginx proxies `/api` to it over the internal Docker network. Point your reverse proxy (Caddy, nginx, a Cloudflare Tunnel, …) at `127.0.0.1:5173`, keep `BIND_ADDRESS=127.0.0.1`, and set `FRONTEND_URL` and `GOOGLE_REDIRECT_URI` in `.env` to your public URL.
+
+Note that if you publish through Cloudflare's proxy, requests are capped at 100 MB on the free plan. Uploads larger than 8 MB already go through the resumable endpoint in 8 MB chunks, so this does not limit file size.
+
+## Security notes
+
+- UniDrive requests the full Drive scope (`auth/drive`). That means the server can technically access every file on a connected account, not just the app folder it displays. Only connect accounts you are comfortable with, and only run UniDrive on a server you control.
+- Google refresh tokens are stored encrypted at rest (AES-256-GCM) using `TOKEN_ENCRYPTION_KEY`. Losing or changing that key disconnects every connected account.
+- Change all default secrets in `.env` before exposing the instance. The defaults in `.env.docker.example` are public knowledge.
+- With the shared pool enabled, users' files physically live in the admin's Drive accounts. The admin can see them from Google Drive directly, and deleting them there deletes them for the user. Set a per-user storage quota so nobody can fill the pool.
+
+## License
+
+Apache License 2.0; see the [LICENSE](LICENSE) and [NOTICE](NOTICE) files.

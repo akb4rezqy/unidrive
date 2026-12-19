@@ -1,0 +1,339 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import { InviteDialog } from './Share'
+import Dialog from '../Dialog'
+import { api, download, formatBytes, formatDate, uploadFile, type FileItem, type Folder } from '../api'
+
+type Kind = 'folder' | 'image' | 'video' | 'pdf' | 'archive' | 'doc'
+const kindOf = (m: string): Kind => (m.startsWith('image/') ? 'image' : m.startsWith('video/') ? 'video' : m === 'application/pdf' ? 'pdf' : /zip|rar|7z|tar|gzip/.test(m) ? 'archive' : 'doc')
+
+const PATHS: Record<Kind, string> = {
+  folder: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+  image: 'M4 5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1zM4 16l5-5 3 3 3-3 5 5M9 9a1.5 1.5 0 1 0 0-.01',
+  video: 'M4 5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1zM10 9.5v5l4.5-2.5z',
+  pdf: 'M7 3h7l4 4v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM14 3v4h4',
+  archive: 'M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM10 4v4h4V4M10 12h4v4h-4z',
+  doc: 'M7 3h7l4 4v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM14 3v4h4M9.5 13h5M9.5 16.5h5',
+}
+const Tile = ({ kind }: { kind: Kind }) => (
+  <span className={`tile ${kind}`} aria-hidden="true">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d={PATHS[kind]} /></svg>
+  </span>
+)
+const Ico = ({ d }: { d: string }) => (
+  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>
+)
+const ICON = {
+  search: 'M11 5a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM20 20l-3.8-3.8',
+  upload: 'M12 16V5m0 0-4 4m4-4 4 4M4 20h16',
+  folderPlus: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM12 11v5M9.5 13.5h5',
+  download: 'M12 4v11m0 0 4-4m-4 4-4-4M4 20h16',
+  link: 'M10 14a4 4 0 0 0 6 0l3-3a4 4 0 1 0-5.7-5.7L12 6.6M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 1 0 5.7 5.7L12 17.4',
+  invite: 'M15 19a6 6 0 0 0-12 0M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM19 8v6M16 11h6',
+  rename: 'M17 3.5a2.1 2.1 0 0 1 3 3L8 18.5l-4 1 1-4z',
+  trash: 'M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m3 0-1 13a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1L6 7',
+  open: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+  info: 'M12 11v6M12 7.5h.01M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z',
+}
+
+type MenuItem = { label: string; icon: string; danger?: boolean; sep?: boolean; run: () => void }
+function RowMenu({ label, items }: { label: string; items: MenuItem[] }) {
+  const [openMenu, setOpenMenu] = useState(false)
+  const ref = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    if (!openMenu) return
+    const close = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpenMenu(false) }
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpenMenu(false) }
+    document.addEventListener('mousedown', close); document.addEventListener('keydown', esc)
+    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', esc) }
+  }, [openMenu])
+  if (!items.length) return <span />
+  return (
+    <span className="acts" ref={ref}>
+      <button className="iconbtn" aria-label={label} aria-haspopup="menu" aria-expanded={openMenu} onClick={() => setOpenMenu((v) => !v)}>⋯</button>
+      {openMenu && (
+        <span className="menu" role="menu">
+          {items.map((item) => (
+            <span key={item.label} style={{ display: 'contents' }}>
+              {item.sep && <span className="sep" />}
+              <button role="menuitem" className={item.danger ? 'danger' : undefined} onClick={() => { setOpenMenu(false); item.run() }}>
+                <Ico d={item.icon} />{item.label}
+              </button>
+            </span>
+          ))}
+        </span>
+      )}
+    </span>
+  )
+}
+
+export default function Files() {
+  const [sp, setSp] = useSearchParams()
+  const folderId = sp.get('folder'); const q = sp.get('q') ?? ''
+  const [folders, setFolders] = useState<Folder[]>([]); const [files, setFiles] = useState<FileItem[]>([])
+  const [sel, setSel] = useState<Set<string>>(new Set()); const [msg, setMsg] = useState(''); const [loading, setLoading] = useState(true)
+  const [progress, setProgress] = useState<Record<string, number>>({}); const [newFolder, setNewFolder] = useState<string | null>(null)
+  const [dragging, setDragging] = useState(false)
+  const [renaming, setRenaming] = useState<{ kind: 'files' | 'folders'; id: string; name: string } | null>(null)
+  const [confirming, setConfirming] = useState<{ text: string; run: () => Promise<void> } | null>(null)
+  const input = useRef<HTMLInputElement>(null)
+  const [inviting, setInviting] = useState<{ type: 'file' | 'folder'; id: string; name: string } | null>(null)
+  const [details, setDetails] = useState<{ title: string; rows: [string, string][] } | null>(null)
+
+  const toast = (m: string) => { setMsg(m); setTimeout(() => setMsg(''), 4000) }
+  const fail = (e: unknown) => toast((e as Error).message)
+
+  const load = useCallback(async () => {
+    try {
+      const filesPath = q ? `/files?q=${encodeURIComponent(q)}` : folderId ? `/files?folderId=${folderId}` : '/files'
+      const [f, fl] = await Promise.all([api<{ folders: Folder[] }>('/folders?all=1'), api<{ files: FileItem[] }>(filesPath)])
+      setFolders(f.folders)
+      // Backend returns every file when folderId is empty, so filter the root here.
+      setFiles(q || folderId ? fl.files : fl.files.filter((x) => !x.folderId))
+      setSel(new Set())
+    } catch (e) { fail(e) } finally { setLoading(false) }
+  }, [folderId, q])
+  useEffect(() => { load() }, [load])
+
+  const shownFolders = useMemo(() => {
+    if (q) return []
+    const ids = new Set(folders.map((f) => f.id))
+    return folders.filter((f) => (folderId ? f.parentId === folderId : !f.parentId || !ids.has(f.parentId)))
+  }, [folders, folderId, q])
+
+  const crumbs = useMemo(() => {
+    const path: Folder[] = []; let cur = folders.find((f) => f.id === folderId)
+    while (cur) { path.unshift(cur); cur = folders.find((f) => f.id === cur!.parentId) }
+    return path
+  }, [folders, folderId])
+
+  const open = (id: string | null) => setSp(id ? { folder: id } : {})
+  const toggle = (id: string) => setSel((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n })
+
+  const onUpload = async (list: FileList | null) => {
+    if (!list?.length) return
+    const arr = Array.from(list)
+    for (const file of arr) {
+      try { await uploadFile(file, folderId, (p) => setProgress((s) => ({ ...s, [file.name]: p }))) }
+      catch (e) { toast(`${file.name}: ${(e as Error).message}`) }
+      setProgress((s) => { const { [file.name]: _, ...rest } = s; return rest })
+    }
+    if (input.current) input.current.value = ''
+    load()
+  }
+
+  const createFolder = async (name: string) => {
+    setNewFolder(null)
+    if (!name.trim()) return
+    try { await api('/folders', { method: 'POST', json: { name: name.trim(), parentId: folderId } }); load() } catch (e) { fail(e) }
+  }
+  const doRename = async (name: string) => {
+    if (!renaming) return
+    const { kind, id, name: current } = renaming
+    setRenaming(null)
+    if (!name.trim() || name.trim() === current) return
+    try { await api(`/${kind}/${id}`, { method: 'PATCH', json: { name: name.trim() } }); load() } catch (e) { fail(e) }
+  }
+  const removeFolder = (f: Folder) => setConfirming({
+    text: `Move folder “${f.name}” and its contents to trash?`,
+    run: async () => { try { await api(`/folders/${f.id}`, { method: 'DELETE' }); load() } catch (e) { fail(e) } },
+  })
+  const removeFiles = (ids: string[]) => setConfirming({
+    text: ids.length === 1 ? 'Move this file to trash?' : `Move ${ids.length} files to trash?`,
+    run: async () => { try { await api('/files/batch', { method: 'DELETE', json: { fileIds: ids } }); load() } catch (e) { fail(e) } },
+  })
+  const share = async (f: FileItem) => {
+    try {
+      const r = await api<{ url: string }>(`/files/${f.id}/share`, { method: 'POST' })
+      await navigator.clipboard.writeText(r.url).catch(() => undefined)
+      toast(`Public link copied: ${r.url}`)
+    } catch (e) { fail(e) }
+  }
+  const preview = async (f: FileItem) => {
+    try { window.open((await api<{ url: string }>(`/files/${f.id}/preview-token`, { method: 'POST' })).url, '_blank') } catch (e) { fail(e) }
+  }
+  const save = (f: FileItem) => download(`/files/${f.id}/download`, f.name).catch(fail)
+  const saveZip = () => download('/files/batch-download', 'unidrive-download.zip', { method: 'POST', json: { fileIds: [...sel] } }).catch(fail)
+
+  const fileDetails = (f: FileItem) => setDetails({
+    title: f.name,
+    rows: [
+      ['Type', f.mimeType],
+      ['Size', `${formatBytes(f.sizeBytes)} (${Number(f.sizeBytes).toLocaleString('en-US')} bytes)`],
+      ['Uploaded', new Date(f.createdAt).toLocaleString('en-US')],
+      ['Folder', crumbs.at(-1)?.name ?? 'All files'],
+      ['Stored on', f.connectedAccount ? `${f.connectedAccount.email} (${f.connectedAccount.provider === 's3' ? 'S3' : 'Google Drive'})` : '—'],
+      ['Access', f.shared ? 'Shared with you (read-only)' : 'Owned by you'],
+    ],
+  })
+  const folderDetails = async (f: Folder) => {
+    const descendants = new Set<string>()
+    let frontier = [f.id]
+    while (frontier.length) {
+      const kids = folders.filter((x) => x.parentId && frontier.includes(x.parentId)).map((x) => x.id)
+      frontier = kids.filter((id) => !descendants.has(id))
+      frontier.forEach((id) => descendants.add(id))
+    }
+    let contents = '—'
+    try {
+      const r = await api<{ files: FileItem[] }>(`/files?folderId=${f.id}`)
+      const size = r.files.reduce((sum, x) => sum + Number(x.sizeBytes), 0)
+      contents = `${r.files.length} file(s) directly inside, ${formatBytes(size)}${descendants.size ? `, ${descendants.size} subfolder(s)` : ''}`
+    } catch { /* keep dash */ }
+    setDetails({
+      title: f.name,
+      rows: [
+        ['Type', 'Folder'],
+        ['Contents', contents],
+        ['Last modified', new Date(f.updatedAt).toLocaleString('en-US')],
+        ['Location', crumbs.length ? crumbs.map((c) => c.name).join(' / ') : 'All files'],
+        ['Access', f.shared ? 'Shared with you (read-only)' : 'Owned by you'],
+      ],
+    })
+  }
+
+  const uploading = Object.entries(progress)
+  const title = q ? `Results for “${q}”` : crumbs.at(-1)?.name ?? 'All files'
+
+  return (
+    <main className="page">
+      <div className="toolbar">
+        <div className="toolbar-row">
+          <h2 title={title}>{title}</h2>
+          <form className="search" onSubmit={(e) => { e.preventDefault(); const v = new FormData(e.currentTarget).get('q') as string; setSp(v ? { q: v } : {}) }} role="search">
+            <Ico d={ICON.search} />
+            <input type="search" name="q" key={q} defaultValue={q} placeholder="Search files" aria-label="Search files" />
+          </form>
+          <button className="btn ghost sm" onClick={() => setNewFolder('')}><Ico d={ICON.folderPlus} />New folder</button>
+          <button className="btn sm" onClick={() => input.current?.click()}><Ico d={ICON.upload} />Upload</button>
+          <input ref={input} type="file" multiple hidden onChange={(e) => onUpload(e.target.files)} />
+        </div>
+        <div className="crumbs">
+          <button onClick={() => open(null)}>All files</button>
+          {crumbs.map((c) => <span key={c.id}>/ <button onClick={() => open(c.id)}>{c.name}</button></span>)}
+        </div>
+      </div>
+
+      {sel.size > 0 && (
+        <div className="selbar" role="toolbar" aria-label="Actions for selected files">
+          <span className="count">{sel.size} selected</span>
+          <button className="btn ghost sm" onClick={saveZip}><Ico d={ICON.download} />Download ZIP</button>
+          <button className="btn ghost sm danger" onClick={() => removeFiles([...sel])}><Ico d={ICON.trash} />Move to trash</button>
+          <button className="btn ghost sm" onClick={() => setSel(new Set())}>Clear</button>
+        </div>
+      )}
+      {uploading.map(([name, p]) => (
+        <div key={name} className="card" style={{ padding: 12 }}><div className="small">Uploading {name} — {p}%</div><div className="bar"><div style={{ width: `${p}%` }} /></div></div>
+      ))}
+
+      <div className={`list${dragging ? ' dragging' : ''}`}
+        onDragOver={(e) => { e.preventDefault(); setDragging(true) }}
+        onDragLeave={(e) => { if (e.currentTarget === e.target) setDragging(false) }}
+        onDrop={(e) => { e.preventDefault(); setDragging(false); onUpload(e.dataTransfer.files) }}>
+        {newFolder !== null && (
+          <div className="item">
+            <span />
+            <Tile kind="folder" />
+            <input autoFocus type="text" value={newFolder} placeholder="Folder name" aria-label="New folder name"
+              onChange={(e) => setNewFolder(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') createFolder(newFolder); if (e.key === 'Escape') setNewFolder(null) }} />
+            <span className="meta" /><span className="meta" />
+            <span className="acts"><button className="btn sm" onClick={() => createFolder(newFolder)}>Create</button></span>
+          </div>
+        )}
+        {shownFolders.map((f) => (
+          <div className="item" key={f.id}>
+            <span />
+            <Tile kind="folder" />
+            <span className="main">
+              <button className="name" onClick={() => open(f.id)} title={f.name}>{f.name}</button>
+              <span className="submeta">{f.shared ? 'Shared folder' : 'Folder'} · {formatDate(f.updatedAt)}</span>
+            </span>
+            <span className="meta">{f.shared ? 'Shared' : 'Folder'}</span>
+            <span className="meta">{formatDate(f.updatedAt)}</span>
+            <RowMenu label={`Actions for folder ${f.name}`} items={[
+              { label: 'Open', icon: ICON.open, run: () => open(f.id) },
+              { label: 'Details', icon: ICON.info, run: () => folderDetails(f) },
+              ...(!f.shared ? [
+                { label: 'Invite', icon: ICON.invite, run: () => setInviting({ type: 'folder' as const, id: f.id, name: f.name }) },
+                { label: 'Rename', icon: ICON.rename, run: () => setRenaming({ kind: 'folders' as const, id: f.id, name: f.name }) },
+                { label: 'Delete', icon: ICON.trash, danger: true, sep: true, run: () => removeFolder(f) },
+              ] : []),
+            ]} />
+          </div>
+        ))}
+        {files.map((f) => (
+          <div className={`item${sel.has(f.id) ? ' selected' : ''}`} key={f.id}>
+            <span className="check">
+              <input type="checkbox" checked={sel.has(f.id)} onChange={() => toggle(f.id)} aria-label={`Select ${f.name}`} disabled={f.shared} />
+            </span>
+            <Tile kind={kindOf(f.mimeType)} />
+            <span className="main">
+              <button className="name" onClick={() => preview(f)} title={f.name}>{f.name}</button>
+              <span className="submeta">{formatBytes(f.sizeBytes)} · {formatDate(f.createdAt)}{f.shared ? ' · Shared' : ''}</span>
+            </span>
+            <span className="meta">{formatBytes(f.sizeBytes)}</span>
+            <span className="meta">{formatDate(f.createdAt)}</span>
+            <RowMenu label={`Actions for ${f.name}`} items={[
+              { label: 'Download', icon: ICON.download, run: () => save(f) },
+              { label: 'Details', icon: ICON.info, run: () => fileDetails(f) },
+              ...(!f.shared ? [
+                { label: 'Copy link', icon: ICON.link, run: () => share(f) },
+                { label: 'Invite', icon: ICON.invite, run: () => setInviting({ type: 'file' as const, id: f.id, name: f.name }) },
+                { label: 'Rename', icon: ICON.rename, run: () => setRenaming({ kind: 'files' as const, id: f.id, name: f.name }) },
+                { label: 'Delete', icon: ICON.trash, danger: true, sep: true, run: () => removeFiles([f.id]) },
+              ] : []),
+            ]} />
+          </div>
+        ))}
+        {!loading && shownFolders.length === 0 && files.length === 0 && newFolder === null && (
+          <div className="empty">
+            <h3>{q ? 'No matching files' : 'This folder is empty'}</h3>
+            <p className="muted">{q ? 'Try a different search.' : 'Drag files here or choose Upload.'}</p>
+          </div>
+        )}
+        {loading && <div className="empty"><p className="muted">Loading…</p></div>}
+      </div>
+
+      {renaming && (
+        <Dialog title="Rename" onClose={() => setRenaming(null)}>
+          <form style={{ display: 'grid', gap: 16 }} onSubmit={(e) => { e.preventDefault(); doRename(new FormData(e.currentTarget).get('name') as string) }}>
+            <div className="field">
+              <label htmlFor="rename-name">New name</label>
+              <input id="rename-name" name="name" type="text" autoFocus defaultValue={renaming.name} onFocus={(e) => e.target.select()} />
+            </div>
+            <div className="dialog-actions">
+              <button type="button" className="btn ghost sm" onClick={() => setRenaming(null)}>Cancel</button>
+              <button type="submit" className="btn sm">Rename</button>
+            </div>
+          </form>
+        </Dialog>
+      )}
+      {confirming && (
+        <Dialog title="Move to trash?" onClose={() => setConfirming(null)}>
+          <p className="muted">{confirming.text}</p>
+          <div className="dialog-actions">
+            <button className="btn ghost sm" onClick={() => setConfirming(null)}>Cancel</button>
+            <button className="btn danger-solid sm" autoFocus onClick={async () => { const run = confirming.run; setConfirming(null); await run() }}>Move to trash</button>
+          </div>
+        </Dialog>
+      )}
+      {details && (
+        <Dialog title="Details" onClose={() => setDetails(null)}>
+          <div style={{ display: 'grid', gap: 14 }}>
+            <strong style={{ overflowWrap: 'anywhere' }}>{details.title}</strong>
+            <dl className="details">
+              {details.rows.map(([k, v]) => (
+                <div key={k}><dt>{k}</dt><dd>{v}</dd></div>
+              ))}
+            </dl>
+            <div className="dialog-actions">
+              <button className="btn sm" autoFocus onClick={() => setDetails(null)}>Done</button>
+            </div>
+          </div>
+        </Dialog>
+      )}
+      {inviting && <InviteDialog target={inviting} onClose={() => setInviting(null)} onDone={toast} />}
+      {msg && <div className="alert ok toast" role="status">{msg}</div>}
+    </main>
+  )
+}
