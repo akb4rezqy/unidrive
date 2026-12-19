@@ -415,7 +415,7 @@ fileRouter.post('/:id/preview-token', async (req: AuthRequest, res, next) => {
     const file = await prisma.file.findFirstOrThrow({ where: { id: fileId, ...fileAccessWhere(req.user!.id, shared), status: 'active' } })
     const token = randomToken(32)
     await prisma.filePreviewToken.create({ data: { fileId: file.id, userId: req.user!.id, tokenHash: hashToken(token), expiresAt: new Date(Date.now() + 10 * 60_000) } })
-    const path = `/files/preview/${token}`
+    const path = `/api/files/preview/${token}`
     return res.status(201).json({ path, url: `${req.protocol}://${req.get('host')}${path}` })
   } catch (error) {
     return next(error)
