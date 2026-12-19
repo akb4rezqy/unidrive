@@ -274,9 +274,9 @@ label.row-actions { justify-content: flex-start; }
 
 .notes-layout { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 16px; align-items: start; }
 .notes-list { max-height: calc(100vh - 220px); overflow: auto; }
-.note-item { display: grid; gap: 2px; text-align: left; width: 100%; background: none; border: 0; border-bottom: 1px solid var(--border); padding: 12px 14px; cursor: pointer; font: inherit; color: var(--text); }
-.note-item:hover { background: var(--hover); }
-.note-item.selected { background: var(--hover); box-shadow: inset 3px 0 0 var(--primary); }
+.notes-list .note-item { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; align-items: start; min-height: 0; text-align: left; width: 100%; background: none; border: 0; border-bottom: 1px solid var(--border); padding: 12px 14px; cursor: pointer; font: inherit; color: var(--text); }
+.notes-list .note-item:hover { background: var(--hover); }
+.notes-list .note-item.selected { box-shadow: inset 3px 0 0 var(--primary); }
 .note-item-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .note-item-meta { font-size: 12px; }
 .note-item-preview { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -285,5 +285,5 @@ label.row-actions { justify-content: flex-start; }
 .note-body { font: 400 15px/1.6 var(--font); border: 0; background: none; color: var(--text); outline: none; width: 100%; min-height: 320px; resize: vertical; }
 @media (max-width: 820px) {
   .notes-layout { grid-template-columns: minmax(0, 1fr); }
-  .notes-list { max-height: 240px; }
+  .notes-list { max-height: none; }
 }
