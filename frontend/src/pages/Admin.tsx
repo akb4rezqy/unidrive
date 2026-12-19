@@ -31,7 +31,7 @@ export default function Admin() {
   }
   const restore = async (file: File | undefined) => {
     if (!file) return
-    if (!window.confirm('Restore the database from this file? All current data will be replaced and the server will restart.')) return
+    if (!window.confirm('Restore the database from this file? All current data will be replaced.')) return
     const form = new FormData(); form.append('file', file)
     try { await api('/system/restore', { method: 'POST', body: form }); setMsg('Backup restored.') } catch (e) { setMsg((e as Error).message) }
   }

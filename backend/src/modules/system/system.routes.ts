@@ -221,35 +221,75 @@ systemRouter.post('/restore', (req, res, next) => {
   let received = false
   busboy.on('file', (_name, fileStream) => {
     received = true
+    let truncated = false
     const chunks: Buffer[] = []
+    fileStream.on('limit', () => { truncated = true })
     fileStream.on('data', (chunk: Buffer) => chunks.push(chunk))
     fileStream.on('end', async () => {
       try {
+        if (truncated) {
+          return res.status(400).json({ code: 'BAD_BACKUP', message: 'Backup file is larger than 100 MB.' })
+        }
         const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'), (_key, value) =>
           value && typeof value === 'object' && '__bigint' in value ? BigInt(value.__bigint) : value)
-        if (parsed?.app !== 'unidrive' || typeof parsed.tables !== 'object') {
+        if (parsed?.app !== 'unidrive' || !parsed.tables || typeof parsed.tables !== 'object' || Array.isArray(parsed.tables)) {
           return res.status(400).json({ code: 'BAD_BACKUP', message: 'That file is not a UniDrive backup.' })
         }
-        const known = new Set(await listTables())
-        const entries = Object.entries(parsed.tables as Record<string, Record<string, unknown>[]>)
-          .filter(([table]) => known.has(table))
-        await prisma.$executeRawUnsafe('SET FOREIGN_KEY_CHECKS = 0')
-        try {
-          for (const [table, rows] of entries) {
-            await prisma.$executeRawUnsafe('DELETE FROM `' + table + '`')
-            for (const row of rows) {
-              const columns = Object.keys(row)
-              if (!columns.length) continue
-              const placeholders = columns.map(() => '?').join(', ')
-              await prisma.$executeRawUnsafe(
-                'INSERT INTO `' + table + '` (' + columns.map((c) => '`' + c + '`').join(', ') + ') VALUES (' + placeholders + ')',
-                ...columns.map((c) => row[c] instanceof Date ? row[c] : typeof row[c] === 'object' && row[c] !== null && !(row[c] instanceof Date) && !Buffer.isBuffer(row[c]) ? JSON.stringify(row[c]) : row[c]),
-              )
+        // Validate the whole dump before deleting anything: every current
+        // table must be present, and every row may only name real columns.
+        // Column names come from the file, so this also keeps them out of
+        // the INSERT statements unless they exist in the schema.
+        const tables = await listTables()
+        const columnRows = await prisma.$queryRawUnsafe<{ TABLE_NAME: string; COLUMN_NAME: string }[]>(
+          "SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()",
+        )
+        const columnsByTable = new Map<string, Set<string>>()
+        for (const r of columnRows) {
+          if (!columnsByTable.has(r.TABLE_NAME)) columnsByTable.set(r.TABLE_NAME, new Set())
+          columnsByTable.get(r.TABLE_NAME)!.add(r.COLUMN_NAME)
+        }
+        const entries: [string, Record<string, unknown>[]][] = []
+        for (const table of tables) {
+          const rows = (parsed.tables as Record<string, unknown>)[table]
+          if (!Array.isArray(rows)) {
+            return res.status(400).json({ code: 'BAD_BACKUP', message: `Backup is missing table ${table}.` })
+          }
+          const knownColumns = columnsByTable.get(table) ?? new Set<string>()
+          for (const row of rows) {
+            if (!row || typeof row !== 'object' || Array.isArray(row)) {
+              return res.status(400).json({ code: 'BAD_BACKUP', message: `Backup table ${table} contains an invalid row.` })
+            }
+            for (const column of Object.keys(row)) {
+              if (!knownColumns.has(column)) {
+                return res.status(400).json({ code: 'BAD_BACKUP', message: `Backup table ${table} has unknown column ${column}.` })
+              }
             }
           }
-        } finally {
-          await prisma.$executeRawUnsafe('SET FOREIGN_KEY_CHECKS = 1')
+          entries.push([table, rows as Record<string, unknown>[]])
         }
+        // One transaction on one connection: FOREIGN_KEY_CHECKS is a
+        // session setting, so it only holds inside the transaction, and a
+        // failure halfway rolls the deletes back instead of leaving the
+        // database half empty.
+        await prisma.$transaction(async (tx) => {
+          await tx.$executeRawUnsafe('SET FOREIGN_KEY_CHECKS = 0')
+          try {
+            for (const [table, rows] of entries) {
+              await tx.$executeRawUnsafe('DELETE FROM `' + table + '`')
+              for (const row of rows) {
+                const columns = Object.keys(row)
+                if (!columns.length) continue
+                const placeholders = columns.map(() => '?').join(', ')
+                await tx.$executeRawUnsafe(
+                  'INSERT INTO `' + table + '` (' + columns.map((c) => '`' + c + '`').join(', ') + ') VALUES (' + placeholders + ')',
+                  ...columns.map((c) => typeof row[c] === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(row[c] as string) ? new Date(row[c] as string) : typeof row[c] === 'object' && row[c] !== null && !(row[c] instanceof Date) && !Buffer.isBuffer(row[c]) ? JSON.stringify(row[c]) : row[c]),
+                )
+              }
+            }
+          } finally {
+            await tx.$executeRawUnsafe('SET FOREIGN_KEY_CHECKS = 1')
+          }
+        }, { maxWait: 10000, timeout: 120000 })
         return res.json({ status: 'success', message: 'Backup restored.' })
       } catch (err: any) {
         console.error('Restore failed:', err)
