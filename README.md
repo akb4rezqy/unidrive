@@ -36,17 +36,25 @@ Only the contents of the app folder (`unidrive` in the root of each connected ac
 ## Screenshots
 
 ![Files](docs/screenshots/files.webp)
-*All files, pooled from every connected account.*
 
-![Storage](docs/screenshots/storage.webp)
-*Connected accounts and how uploads are routed between them.*
+<p align="center"><i>All files, pooled from every connected account.</i></p>
 
-![Admin](docs/screenshots/admin.webp)
-*Admin panel: registration, shared pool, quotas, Google OAuth.*
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/storage.webp" alt="Storage page" /></td>
+    <td width="50%"><img src="docs/screenshots/admin.webp" alt="Admin panel" /></td>
+  </tr>
+  <tr>
+    <td align="center"><i>Connected accounts and upload routing.</i></td>
+    <td align="center"><i>Admin panel: registration, shared pool, quotas.</i></td>
+  </tr>
+</table>
 
-<img src="docs/screenshots/mobile.webp" alt="UniDrive on a phone" width="320" />
+<p align="center">
+  <img src="docs/screenshots/mobile.webp" alt="UniDrive on a phone" width="280" />
+</p>
 
-*Mobile layout with bottom navigation.*
+<p align="center"><i>Mobile layout with bottom navigation.</i></p>
 
 ## Quick start (Docker Compose)
 
