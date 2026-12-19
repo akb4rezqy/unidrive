@@ -5,8 +5,8 @@ export class ApiError extends Error {
 }
 
 export type User = { id: string; name: string; email: string; role: 'admin' | 'user' }
-export type Folder = { id: string; name: string; parentId: string | null; shared?: boolean; updatedAt: string }
-export type FileItem = { id: string; name: string; mimeType: string; sizeBytes: string; folderId: string | null; createdAt: string; deletedAt?: string | null; shared?: boolean; connectedAccount?: { email: string; provider: string } }
+export type Folder = { id: string; name: string; parentId: string | null; shared?: boolean; updatedAt: string; pinnedAt?: string | null }
+export type FileItem = { id: string; name: string; mimeType: string; sizeBytes: string; folderId: string | null; createdAt: string; deletedAt?: string | null; shared?: boolean; connectedAccount?: { id: string; email: string; provider: string } }
 
 const store = {
   get access() { return localStorage.getItem('ud_access') },

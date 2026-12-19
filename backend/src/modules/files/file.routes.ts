@@ -454,10 +454,23 @@ fileRouter.post('/:id/move-account', async (req: AuthRequest, res, next) => {
     if (file.connectedAccountId === body.accountId) {
       return res.status(400).json({ code: 'SAME_ACCOUNT', message: 'The file is already on that account.' })
     }
+    // Google-native files (Docs, Sheets, ...) have no media download; they
+    // would need an export, which changes the format. Refuse up front
+    // instead of failing mid-stream with a raw Drive error.
+    if (file.mimeType.startsWith('application/vnd.google-apps.')) {
+      return res.status(400).json({ code: 'GOOGLE_NATIVE_FILE', message: 'Google Docs/Sheets files cannot move between accounts yet.' })
+    }
     const target = await prisma.connectedAccount.findFirst({
       where: { id: body.accountId, userId: file.connectedAccount.userId, provider: 'google_drive', status: 'connected' },
     })
     if (!target) return res.status(404).json({ code: 'ACCOUNT_NOT_FOUND', message: 'Target account not found.' })
+
+    // Check the target actually has room before streaming the whole file
+    // through the server; a full account otherwise fails only at the end.
+    const quota = await syncGoogleQuota(target.id).catch(() => null)
+    if (quota?.availableBytes != null && file.sizeBytes > quota.availableBytes) {
+      return res.status(400).json({ code: 'INSUFFICIENT_SPACE', message: 'The target account does not have enough free space for this file.' })
+    }
 
     const sourceDrive = google.drive({ version: 'v3', auth: await getAuthedGoogleClient(file.connectedAccount) })
     const targetDrive = google.drive({ version: 'v3', auth: await getAuthedGoogleClient(target) })
@@ -472,14 +485,33 @@ fileRouter.post('/:id/move-account', async (req: AuthRequest, res, next) => {
       fields: 'id,size',
     })
     if (!uploaded.data.id) throw new Error('Upload to target account returned no file id.')
-    await prisma.file.update({
-      where: { id: file.id },
-      data: { connectedAccountId: target.id, providerFileId: uploaded.data.id },
-    })
-    await setGoogleFileTrashed(file.connectedAccount, file.providerFileId, true).catch(() => undefined)
+    try {
+      await prisma.file.update({
+        where: { id: file.id },
+        data: { connectedAccountId: target.id, providerFileId: uploaded.data.id },
+      })
+    } catch (error) {
+      // The row still points at the original, so the copy just uploaded
+      // is an orphan that sync would import as a duplicate. Remove it.
+      await setGoogleFileTrashed(target, uploaded.data.id, true).catch(() => undefined)
+      throw error
+    }
+    // If trashing the original fails, the leftover copy sits in the source
+    // app folder and sync re-imports it as a duplicate file. Retry once,
+    // then tell the caller instead of swallowing it.
+    let warning: string | undefined
+    try {
+      await setGoogleFileTrashed(file.connectedAccount, file.providerFileId, true)
+    } catch {
+      try {
+        await setGoogleFileTrashed(file.connectedAccount, file.providerFileId, true)
+      } catch {
+        warning = 'File moved, but the original could not be trashed on the source account and may reappear as a duplicate after sync.'
+      }
+    }
     syncGoogleQuota(file.connectedAccountId).catch(() => undefined)
     syncGoogleQuota(target.id).catch(() => undefined)
-    return res.json({ ok: true, account: { id: target.id, email: target.email } })
+    return res.json({ ok: true, account: { id: target.id, email: target.email }, ...(warning ? { warning } : {}) })
   } catch (error) { return next(error) }
 })
 

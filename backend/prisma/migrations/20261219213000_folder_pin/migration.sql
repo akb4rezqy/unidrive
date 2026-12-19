@@ -1,0 +1,1 @@
+ALTER TABLE `folders` ADD COLUMN `pinned_at` DATETIME(3) NULL;

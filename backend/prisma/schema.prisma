@@ -286,6 +286,7 @@ model Folder {
   createdAt          DateTime          @default(now()) @map("created_at")
   updatedAt          DateTime          @updatedAt @map("updated_at")
   deletedAt          DateTime?         @map("deleted_at")
+  pinnedAt           DateTime?         @map("pinned_at")
   user               User              @relation(fields: [userId], references: [id], onDelete: Cascade)
   parent             Folder?           @relation("FolderChildren", fields: [parentId], references: [id], onDelete: SetNull)
   children           Folder[]          @relation("FolderChildren")

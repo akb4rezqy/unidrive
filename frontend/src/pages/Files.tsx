@@ -34,6 +34,7 @@ const ICON = {
   trash: 'M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m3 0-1 13a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1L6 7',
   open: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
   info: 'M12 11v6M12 7.5h.01M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z',
+  pin: 'M12 21s-6-5.3-6-10a6 6 0 1 1 12 0c0 4.7-6 10-6 10zM12 11.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',
   moveAccount: 'M4 8h13m0 0-3.5-3.5M17 8l-3.5 3.5M20 16H7m0 0 3.5 3.5M7 16l3.5-3.5',
 }
 
@@ -81,6 +82,13 @@ export default function Files() {
   const [inviting, setInviting] = useState<{ type: 'file' | 'folder'; id: string; name: string } | null>(null)
   const [moving, setMoving] = useState<FileItem[] | null>(null)
   const [movingFolder, setMovingFolder] = useState<FileItem[] | null>(null)
+  const togglePin = async (f: Folder) => {
+    try {
+      const r = await api<{ pinned: boolean }>(`/folders/${f.id}/pin`, { method: 'PATCH' })
+      toast(r.pinned ? `"${f.name}" pinned.` : `"${f.name}" unpinned.`)
+      load()
+    } catch (e) { fail(e) }
+  }
   const doMoveFolder = async (folderId: string | null, name: string) => {
     if (!movingFolder) return
     try {
@@ -101,14 +109,19 @@ export default function Files() {
   const doMove = async (accountId: string, email: string) => {
     if (!moving) return
     setMoveBusy(true)
-    let moved = 0; let failed = 0
+    let moved = 0; let failed = 0; let firstError = ''; let warning = ''
     for (const f of moving) {
-      if (f.connectedAccount?.email === email) continue
-      try { await api(`/files/${f.id}/move-account`, { method: 'POST', json: { accountId } }); moved++ }
-      catch { failed++ }
+      // Compare by id, not email: shared-pool accounts all read
+      // "Shared pool" to non-admin users, so email matching never skips.
+      if (f.connectedAccount?.id === accountId) continue
+      try {
+        const r = await api<{ warning?: string }>(`/files/${f.id}/move-account`, { method: 'POST', json: { accountId } })
+        if (r.warning) warning = r.warning
+        moved++
+      } catch (e) { failed++; if (!firstError) firstError = (e as Error).message }
     }
     setMoveBusy(false); setMoving(null); setSel(new Set()); load()
-    toast(failed ? `${moved} file(s) moved to ${email}, ${failed} failed.` : `${moved} file(s) moved to ${email}.`)
+    toast(warning || (failed ? `${moved} file(s) moved to ${email}, ${failed} failed${firstError ? `: ${firstError}` : '.'}` : `${moved} file(s) moved to ${email}.`))
   }
   const [details, setDetails] = useState<{ title: string; rows: [string, string][] } | null>(null)
 
@@ -246,6 +259,21 @@ export default function Files() {
         </div>
       </div>
 
+      {!folderId && !q && folders.some((f) => f.pinnedAt && !f.shared) && (
+        <div className="pinned-grid">
+          {folders.filter((f) => f.pinnedAt && !f.shared)
+            .sort((a, b) => String(a.pinnedAt).localeCompare(String(b.pinnedAt)))
+            .slice(0, 4)
+            .map((f) => (
+              <button key={f.id} className="pinned-card" onClick={() => open(f.id)} title={f.name}>
+                <Tile kind="folder" />
+                <span className="pinned-name">{f.name}</span>
+                <span className="muted small">{formatDate(f.updatedAt)}</span>
+              </button>
+            ))}
+        </div>
+      )}
+
       {sel.size > 0 && (
         <div className="selbar" role="toolbar" aria-label="Actions for selected files">
           <span className="count">{sel.size} selected</span>
@@ -288,6 +316,7 @@ export default function Files() {
               { label: 'Open', icon: ICON.open, run: () => open(f.id) },
               { label: 'Details', icon: ICON.info, run: () => folderDetails(f) },
               ...(!f.shared ? [
+                { label: f.pinnedAt ? 'Unpin' : 'Pin', icon: ICON.pin, run: () => togglePin(f) },
                 { label: 'Invite', icon: ICON.invite, run: () => setInviting({ type: 'folder' as const, id: f.id, name: f.name }) },
                 { label: 'Rename', icon: ICON.rename, run: () => setRenaming({ kind: 'folders' as const, id: f.id, name: f.name }) },
                 { label: 'Delete', icon: ICON.trash, danger: true, sep: true, run: () => removeFolder(f) },
@@ -373,9 +402,15 @@ export default function Files() {
           <div style={{ display: 'grid', gap: 14 }}>
             <p className="muted">Move <strong>{moving.length === 1 ? moving[0].name : `${moving.length} files`}</strong> to:</p>
             {moveAccounts.length === 0 && <p className="muted">No other Google account connected.</p>}
-            {moveAccounts.map((a) => (
-              <button key={a.id} className="btn ghost" disabled={moveBusy} onClick={() => doMove(a.id, a.email)}>{moveBusy ? 'Moving…' : a.email}</button>
-            ))}
+            {moveAccounts.map((a, i) => {
+              // Shared-pool accounts are masked to the same label for
+              // non-admin users; number them so they can be told apart.
+              const label = a.email === 'Shared pool' ? `Shared pool account ${i + 1}` : a.email
+              const current = moving.length === 1 && moving[0].connectedAccount?.id === a.id
+              return (
+                <button key={a.id} className="btn ghost" disabled={moveBusy || current} onClick={() => doMove(a.id, label)}>{moveBusy ? 'Moving…' : current ? `${label} (current)` : label}</button>
+              )
+            })}
             <p className="muted small">The file is copied to the target account, then the original is moved to that account's trash. Large files take a while.</p>
             <div className="dialog-actions">
               <button className="btn ghost sm" onClick={() => setMoving(null)}>Cancel</button>
@@ -388,9 +423,14 @@ export default function Files() {
           <div style={{ display: 'grid', gap: 10 }}>
             <p className="muted">Move <strong>{movingFolder.length === 1 ? movingFolder[0].name : `${movingFolder.length} files`}</strong> to:</p>
             <button className="btn ghost" onClick={() => doMoveFolder(null, 'All files')}>All files (root)</button>
-            {folders.filter((f) => !f.shared).map((f) => (
-              <button key={f.id} className="btn ghost" onClick={() => doMoveFolder(f.id, f.name)}>{f.name}</button>
-            ))}
+            {folders.filter((f) => !f.shared).map((f) => {
+              // Show the full path so nested folders with the same name
+              // in different parents can be told apart.
+              const parts = [f.name]; let cur = folders.find((x) => x.id === f.parentId)
+              while (cur) { parts.unshift(cur.name); cur = folders.find((x) => x.id === cur!.parentId) }
+              const label = parts.join(' / ')
+              return <button key={f.id} className="btn ghost" onClick={() => doMoveFolder(f.id, label)}>{label}</button>
+            })}
             <div className="dialog-actions">
               <button className="btn ghost sm" onClick={() => setMovingFolder(null)}>Cancel</button>
             </div>

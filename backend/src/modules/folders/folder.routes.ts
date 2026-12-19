@@ -98,7 +98,7 @@ folderRouter.get('/', async (req: AuthRequest, res, next) => {
           : [{ userId: req.user!.id, parentId: null }, ...(shared.folderIds.length ? [{ id: { in: shared.folderIds } }] : [])],
         ...(query.all === '1' || !query.parentId ? {} : { parentId: query.parentId }),
       },
-      select: { id: true, userId: true, name: true, color: true, iconUrl: true, parentId: true, providerFolderId: true, createdAt: true, updatedAt: true },
+      select: { id: true, userId: true, name: true, color: true, iconUrl: true, parentId: true, providerFolderId: true, createdAt: true, updatedAt: true, pinnedAt: true },
       orderBy: { updatedAt: 'desc' },
     })
     await ensureProviderFolderIds(folders.filter((folder) => folder.userId === req.user!.id), req.user!.id)
@@ -261,6 +261,24 @@ folderRouter.patch('/:id', async (req: AuthRequest, res, next) => {
   } catch (error) {
     return next(error)
   }
+})
+
+// Pin a folder to the top of the file list. At most four pinned folders
+// per user; pinning a fifth is rejected so the grid stays one row.
+folderRouter.patch('/:id/pin', async (req: AuthRequest, res, next) => {
+  try {
+    const folder = await prisma.folder.findFirstOrThrow({ where: { id: String(req.params.id), userId: req.user!.id, deletedAt: null } })
+    if (folder.pinnedAt) {
+      await prisma.folder.update({ where: { id: folder.id }, data: { pinnedAt: null } })
+      return res.json({ ok: true, pinned: false })
+    }
+    const pinnedCount = await prisma.folder.count({ where: { userId: req.user!.id, deletedAt: null, pinnedAt: { not: null } } })
+    if (pinnedCount >= 4) {
+      return res.status(400).json({ code: 'PIN_LIMIT', message: 'You can pin at most 4 folders. Unpin one first.' })
+    }
+    await prisma.folder.update({ where: { id: folder.id }, data: { pinnedAt: new Date() } })
+    return res.json({ ok: true, pinned: true })
+  } catch (error) { return next(error) }
 })
 
 folderRouter.delete('/:id', async (req: AuthRequest, res, next) => {
