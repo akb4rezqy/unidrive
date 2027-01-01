@@ -260,7 +260,8 @@ def grid():
     with open(LOG) as file:
         log = file.read()
     assert log.count("GET /files/a4/download") == log.count("RANGE /files/a4/download"), "The whole photo was fetched."
-    assert "GET /files/a2/download" not in log, "A photo was fetched although the server has a small one."
+    # Once, by the viewer step that opened it.
+    assert log.count("GET /files/a2/download") == 1, "A photo was fetched although the server has a small one."
     shot("list-pictures")
     tap("Show as grid")
     scroll_to("Picture of camera.jpg")
