@@ -85,6 +85,16 @@ Open http://localhost:5173 and create an account. The first account on a fresh i
 
 The frontend container serves the web UI and proxies `/api` to the backend, so everything runs on one origin (port 5173). By default both ports bind to `127.0.0.1` only.
 
+## Android app
+
+[Download the APK](https://github.com/akb4rezqy/unidrive/releases) (Android 10 or later), install it and enter your server's address. The source is in [`android/`](android).
+
+<p align="center">
+  <img src="docs/screenshots/android-grid.webp" alt="Files as a grid" width="230" />
+  <img src="docs/screenshots/android-menu.webp" alt="Actions for a file" width="230" />
+  <img src="docs/screenshots/android-dark.webp" alt="Dark mode" width="230" />
+</p>
+
 ## Google OAuth setup
 
 UniDrive needs your own Google OAuth client to connect Drive accounts:

@@ -1,0 +1,11 @@
+node_modules/
+build/
+.gradle/
+.cxx/
+local.properties
+signing/
+*.jks
+*.apk
+*.aab
+.DS_Store
+shots/
