@@ -87,7 +87,7 @@ export async function ensureGoogleAppFolder(account: ConnectedAccount) {
   folderId = folderId ?? (await drive.files.create({
     requestBody: { name: appFolderName, mimeType: googleDriveFolderMimeType, parents: ['root'] },
     fields: 'id',
-  })).data.id
+  })).data.id ?? null
 
   if (!folderId) throw new Error('Failed to create Google Drive app folder.')
   return folderId

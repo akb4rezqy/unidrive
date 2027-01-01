@@ -252,13 +252,15 @@ def folders():
 
 
 def grid():
-    """Photos show a small version of themselves. The big one comes from the copy inside the file."""
+    """Photos show a small version of themselves: from the server, or from the copy inside the file."""
     wait("Picture of camera.jpg")
     wait("Picture of team-photo.png")
+    received(r"GET /files/a2/thumbnail")
     received(r"RANGE /files/a4/download bytes=0-131071")
     with open(LOG) as file:
         log = file.read()
     assert log.count("GET /files/a4/download") == log.count("RANGE /files/a4/download"), "The whole photo was fetched."
+    assert "GET /files/a2/download" not in log, "A photo was fetched although the server has a small one."
     shot("list-pictures")
     tap("Show as grid")
     scroll_to("Picture of camera.jpg")
@@ -276,6 +278,32 @@ def grid():
     back()
     tap("Show as list")
     wait("Show as grid")
+
+
+def filters():
+    tap("Filter files")
+    wait("Uploaded")
+    shot("filter")
+    tap("Photos")
+    press(scroll_to("Show files"))
+    wait("2 files in all folders")
+    wait("camera.jpg")
+    gone("quarterly-report.pdf")
+    gone("Documents")
+    shot("filtered")
+    tap("Filter files")
+    press(scroll_to("Over 100 MB"))
+    press(scroll_to("Show files"))
+    wait("No matching files")
+    wait("Photos · Over 100 MB")
+    tap("Clear filter")
+    wait("quarterly-report.pdf")
+    tap("Filter files")
+    tap("PDFs")
+    press(scroll_to("Show files"))
+    wait("1 file in all folders")
+    back()
+    wait("camera.jpg")
 
 
 def actions():
@@ -493,7 +521,7 @@ shell("settings put global hide_error_dialogs 1")
 shell("logcat -c -b all")
 failed = False
 try:
-    for action in (network, login, stays_signed_in, viewer, folders, grid, actions, download, upload, share_sheet, shared, notes, chat, trash, storage, admin, settings, lock, sign_out):
+    for action in (network, login, stays_signed_in, viewer, folders, grid, filters, actions, download, upload, share_sheet, shared, notes, chat, trash, storage, admin, settings, lock, sign_out):
         step(action)
     with open(LOG) as file:
         missing = sorted({line for line in file.read().splitlines() if line.startswith("MISSING")})

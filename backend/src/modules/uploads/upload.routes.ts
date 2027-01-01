@@ -52,7 +52,7 @@ function byPriority<T extends { account: { id: string; createdAt: Date } }>(item
   })
 }
 
-async function selectAccount(userId: string, sizeBytes: bigint, reservedBytesByAccount = new Map<string, bigint>(), targetAccountId?: string | null, fallBackToPool = false) {
+export async function selectAccount(userId: string, sizeBytes: bigint, reservedBytesByAccount = new Map<string, bigint>(), targetAccountId?: string | null, fallBackToPool = false) {
   const ownerIds = await poolOwnerIds(userId)
   const accounts = await prisma.connectedAccount.findMany({
     where: { userId: { in: ownerIds }, provider: { in: ['google_drive', 's3'] }, status: 'connected', ...(targetAccountId ? { id: targetAccountId } : {}) },
@@ -119,7 +119,7 @@ async function selectAccount(userId: string, sizeBytes: bigint, reservedBytesByA
 }
 
 // Admin-set per-user storage cap, on top of whatever the pooled accounts hold.
-async function userQuotaExceeded(userId: string, additionalBytes: bigint) {
+export async function userQuotaExceeded(userId: string, additionalBytes: bigint) {
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { storageQuotaBytes: true } })
   if (!user?.storageQuotaBytes) return false
   const usage = await prisma.file.aggregate({ where: { userId, status: 'active' }, _sum: { sizeBytes: true } })

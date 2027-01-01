@@ -22,7 +22,7 @@ android {
         targetSdkVersion rootProject.ext.targetSdkVersion
         // Every CI run gets a higher number so it installs as an update.
         versionCode 200 + (System.getenv("GITHUB_RUN_NUMBER") ?: "0").toInteger()
-        versionName "1.1"
+        versionName "1.2"
         buildConfigField "String", "SERVER", "\"${serverHost ? 'https://' + serverHost : ''}\""
         manifestPlaceholders = [serverHost: serverHost ?: "unidrive.invalid"]
     }

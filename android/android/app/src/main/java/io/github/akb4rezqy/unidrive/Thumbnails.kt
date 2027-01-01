@@ -22,7 +22,8 @@ private const val SMALL_FILE = 1_500_000L
 private const val LARGEST = 40_000_000L
 
 /**
- * Small pictures for the file list. The server has none, so they are made here and kept in the cache.
+ * Small pictures for the file list, kept in the cache. The server has them for most files.
+ * For the rest, and with an older server, they are made here.
  * Photos from a camera carry a small copy of themselves at the start of the file, which costs little data.
  * The whole photo is fetched only when it is small, or on a connection that is not paid by the megabyte.
  */
@@ -39,6 +40,7 @@ object Thumbnails {
         val good = File(folder(context), "$name.jpg")
         val rough = File(folder(context), "$name.rough.jpg")
         if (good.exists()) return@withContext good
+        runCatching { keep(fromServer(context, id), good) }.onSuccess { rough.delete(); return@withContext good }
         val whole = size in 1..SMALL_FILE || (size in 1..LARGEST && context.getSystemService<ConnectivityManager>()?.isActiveNetworkMetered == false)
         if (rough.exists() && !whole) return@withContext rough
         if (size > SMALL_FILE && !rough.exists()) {
@@ -48,11 +50,12 @@ object Thumbnails {
                 if (target == good || !whole) return@withContext target
             }
         }
-        if (whole) runCatching { keep(shrunk(context, id), good) }.onSuccess { rough.delete(); return@withContext good }
+        if (whole) runCatching { keep(shrunk(context, request(id).build()), good) }.onSuccess { rough.delete(); return@withContext good }
         rough.takeIf { it.exists() }
     }
 
-    private fun request(id: String) = Request.Builder().url(Session.url("/files/$id/download"))
+    private fun request(id: String, what: String = "download") = Request.Builder().url(Session.url("/files/$id/$what"))
+    private fun fromServer(context: Context, id: String) = shrunk(context, request(id, "thumbnail").build())
 
     private fun head(id: String): ByteArray =
         Session.signedIn.newCall(request(id).header("Range", "bytes=0-${HEAD - 1}").build()).execute().orThrow().use { answer ->
@@ -69,10 +72,10 @@ object Thumbnails {
         else Bitmap.createBitmap(picture, 0, 0, picture.width, picture.height, Matrix().apply { postRotate(exif.rotationDegrees.toFloat()) }, true)
     }.getOrNull()
 
-    private fun shrunk(context: Context, id: String): Bitmap {
+    private fun shrunk(context: Context, request: Request): Bitmap {
         val copy = File.createTempFile("photo", null, context.cacheDir)
         try {
-            Session.signedIn.newCall(request(id).build()).execute().orThrow().use { answer ->
+            Session.signedIn.newCall(request).execute().orThrow().use { answer ->
                 copy.outputStream().use { answer.body!!.byteStream().copyTo(it) }
             }
             return ImageDecoder.decodeBitmap(ImageDecoder.createSource(copy)) { decoder, info, _ ->

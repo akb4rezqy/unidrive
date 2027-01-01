@@ -1,7 +1,9 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { InviteDialog } from './Share'
 import Dialog from '../Dialog'
+import Thumbnail from '../Thumbnail'
+import { DATES, NO_FILTER, SIZES, TYPES, isFiltered, matches, within, type Filter } from '../filter'
 import { api, download, formatBytes, formatDate, uploadFile, type FileItem, type Folder } from '../api'
 
 type Kind = 'folder' | 'image' | 'video' | 'pdf' | 'archive' | 'doc'
@@ -35,13 +37,25 @@ const ICON = {
   open: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
   info: 'M12 11v6M12 7.5h.01M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z',
   pin: 'M12 21s-6-5.3-6-10a6 6 0 1 1 12 0c0 4.7-6 10-6 10zM12 11.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',
+  grid: 'M4 4h6.5v6.5H4zM13.5 4H20v6.5h-6.5zM4 13.5h6.5V20H4zM13.5 13.5H20V20h-6.5z',
+  list: 'M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01',
+  filter: 'M4 6h16M7 12h10M10 18h4',
+  extract: 'M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM12 8v7m0 0-3-3m3 3 3-3',
   moveAccount: 'M4 8h13m0 0-3.5-3.5M17 8l-3.5 3.5M20 16H7m0 0 3.5 3.5M7 16l3.5-3.5',
 }
 
 type MenuItem = { label: string; icon: string; danger?: boolean; sep?: boolean; run: () => void }
 function RowMenu({ label, items }: { label: string; items: MenuItem[] }) {
   const [openMenu, setOpenMenu] = useState(false)
-  const ref = useRef<HTMLSpanElement>(null)
+  const ref = useRef<HTMLSpanElement>(null); const menu = useRef<HTMLSpanElement>(null)
+  // On a card at the left edge the menu would start outside the screen.
+  useLayoutEffect(() => {
+    if (!openMenu || !menu.current || !ref.current) return
+    const left = ref.current.getBoundingClientRect().right - menu.current.offsetWidth - 8
+    const edge = ref.current.closest('.content')?.getBoundingClientRect().left ?? 0
+    if (left < edge) menu.current.style.right = `${left - edge}px`
+    menu.current.scrollIntoView({ block: 'nearest' })
+  }, [openMenu])
   useEffect(() => {
     if (!openMenu) return
     const close = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpenMenu(false) }
@@ -54,7 +68,7 @@ function RowMenu({ label, items }: { label: string; items: MenuItem[] }) {
     <span className="acts" ref={ref}>
       <button className="iconbtn" aria-label={label} aria-haspopup="menu" aria-expanded={openMenu} onClick={() => setOpenMenu((v) => !v)}>⋯</button>
       {openMenu && (
-        <span className="menu" role="menu">
+        <span className="menu" role="menu" ref={menu}>
           {items.map((item) => (
             <Fragment key={item.label}>
               {item.sep && <span className="sep" />}
@@ -69,10 +83,16 @@ function RowMenu({ label, items }: { label: string; items: MenuItem[] }) {
   )
 }
 
+const pick = <T extends string>(options: readonly (readonly [T, string])[], value: string | null) => options.find(([key]) => key === value)?.[0] ?? options[0][0]
+
 export default function Files() {
   const [sp, setSp] = useSearchParams()
   const folderId = sp.get('folder'); const q = sp.get('q') ?? ''
-  const [folders, setFolders] = useState<Folder[]>([]); const [files, setFiles] = useState<FileItem[]>([])
+  const type = pick(TYPES, sp.get('type')); const date = pick(DATES, sp.get('date')); const size = pick(SIZES, sp.get('size'))
+  const filter = useMemo<Filter>(() => ({ type, date, size }), [type, date, size]); const filtered = isFiltered(filter)
+  const [filterOpen, setFilterOpen] = useState(false)
+  const [grid, setGrid] = useState(() => localStorage.getItem('ud_layout') === 'grid')
+  const [folders, setFolders] = useState<Folder[]>([]); const [loaded, setLoaded] = useState<FileItem[]>([])
   const [sel, setSel] = useState<Set<string>>(new Set()); const [msg, setMsg] = useState(''); const [loading, setLoading] = useState(true)
   const [progress, setProgress] = useState<Record<string, number>>({}); const [newFolder, setNewFolder] = useState<string | null>(null)
   const [dragging, setDragging] = useState(false)
@@ -124,28 +144,73 @@ export default function Files() {
     toast(warning || (failed ? `${moved} file(s) moved to ${email}, ${failed} failed${firstError ? `: ${firstError}` : '.'}` : `${moved} file(s) moved to ${email}.`))
   }
   const [details, setDetails] = useState<{ title: string; rows: [string, string][] } | null>(null)
-
+  const [extracting, setExtracting] = useState<FileItem | null>(null)
+  const [extractJob, setExtractJob] = useState<{
+    id: string; status: 'queued' | 'running' | 'completed' | 'failed'; phase: string
+    totalFiles: number; extractedFiles: number; totalBytes: string; extractedBytes: string
+    folderName: string | null; error: string | null
+  } | null>(null)
+  const extractBusy = extractJob?.status === 'queued' || extractJob?.status === 'running'
+  const isExtractable = (f: FileItem) => /\.(zip|tar|tar\.gz|tgz)$/i.test(f.name)
+  const startExtract = async () => {
+    if (!extracting) return
+    try {
+      const r = await api<{ job: NonNullable<typeof extractJob> }>(`/files/${extracting.id}/extract`, { method: 'POST' })
+      setExtractJob(r.job)
+    } catch (e) { fail(e) }
+  }
   const toast = (m: string) => { setMsg(m); setTimeout(() => setMsg(''), 4000) }
   const fail = (e: unknown) => toast((e as Error).message)
 
+  const turn = useRef(0)
   const load = useCallback(async () => {
+    const mine = ++turn.current
     try {
-      const filesPath = q ? `/files?q=${encodeURIComponent(q)}` : folderId ? `/files?folderId=${folderId}` : '/files'
+      // A filter also looks in the folders inside this one, so it needs every file.
+      const filesPath = q ? `/files?q=${encodeURIComponent(q)}` : folderId && !filtered ? `/files?folderId=${folderId}` : '/files'
       const [f, fl] = await Promise.all([api<{ folders: Folder[] }>('/folders?all=1'), api<{ files: FileItem[] }>(filesPath)])
+      if (mine !== turn.current) return
       setFolders(f.folders)
       // Backend returns every file when folderId is empty, so filter the root here.
-      setFiles(q || folderId ? fl.files : fl.files.filter((x) => !x.folderId))
+      setLoaded(q ? fl.files : filtered ? within(fl.files, f.folders, folderId) : folderId ? fl.files : fl.files.filter((x) => !x.folderId))
       setSel(new Set())
-    } catch (e) { fail(e) } finally { setLoading(false) }
-  }, [folderId, q])
-  useEffect(() => { load() }, [load])
+    } catch (e) { if (mine === turn.current) fail(e) } finally { if (mine === turn.current) setLoading(false) }
+  }, [folderId, q, filtered])
+  useEffect(() => { setLoading(true); load() }, [load])
+  useEffect(() => { setSel(new Set()) }, [filter])
+  const files = useMemo(() => (filtered ? loaded.filter((f) => matches(f, filter)) : loaded), [loaded, filter, filtered])
+  const setFilter = (next: Filter) => setSp({ ...(folderId ? { folder: folderId } : {}), ...(q ? { q } : {}), ...Object.fromEntries(Object.entries(next).filter(([, v]) => v !== 'any')) }, { replace: true })
+  const switchLayout = () => { localStorage.setItem('ud_layout', grid ? 'list' : 'grid'); setGrid(!grid) }
+  useEffect(() => {
+    if (!extractJob || !extractBusy) return
+    const timer = setInterval(async () => {
+      try {
+        const r = await api<{ job: NonNullable<typeof extractJob> }>(`/files/extract/${extractJob.id}`)
+        setExtractJob(r.job)
+        if (r.job.status === 'completed') {
+          toast(`Extracted ${r.job.extractedFiles} file(s) to "${r.job.folderName}".`)
+          setExtracting(null); setExtractJob(null); load()
+        } else if (r.job.status === 'failed') {
+          toast(r.job.error ?? 'Archive extraction failed.')
+          setExtracting(null); setExtractJob(null); load()
+        }
+      } catch (e) { fail(e) }
+    }, 1500)
+    return () => clearInterval(timer)
+  }, [extractJob, extractBusy, load])
+
 
   const shownFolders = useMemo(() => {
-    if (q) return []
+    if (q || filtered) return []
     const ids = new Set(folders.map((f) => f.id))
     return folders.filter((f) => (folderId ? f.parentId === folderId : !f.parentId || !ids.has(f.parentId)))
-  }, [folders, folderId, q])
+  }, [folders, folderId, q, filtered])
 
+  const pathOf = (id: string | null) => {
+    const path: string[] = []; let cur = folders.find((f) => f.id === id)
+    while (cur) { path.unshift(cur.name); cur = folders.find((f) => f.id === cur!.parentId) }
+    return path.join(' / ') || 'All files'
+  }
   const crumbs = useMemo(() => {
     const path: Folder[] = []; let cur = folders.find((f) => f.id === folderId)
     while (cur) { path.unshift(cur); cur = folders.find((f) => f.id === cur!.parentId) }
@@ -206,7 +271,7 @@ export default function Files() {
       ['Type', f.mimeType],
       ['Size', `${formatBytes(f.sizeBytes)} (${Number(f.sizeBytes).toLocaleString('en-US')} bytes)`],
       ['Uploaded', new Date(f.createdAt).toLocaleString('en-US')],
-      ['Folder', crumbs.at(-1)?.name ?? 'All files'],
+      ['Folder', pathOf(f.folderId)],
       ['Stored on', f.connectedAccount ? `${f.connectedAccount.email} (${f.connectedAccount.provider === 's3' ? 'S3' : 'Google Drive'})` : '—'],
       ['Access', f.shared ? 'Shared with you (read-only)' : 'Owned by you'],
     ],
@@ -245,21 +310,34 @@ export default function Files() {
       <div className="toolbar">
         <div className="toolbar-row">
           <h2 title={title}>{title}</h2>
-          <form className="search" onSubmit={(e) => { e.preventDefault(); const v = new FormData(e.currentTarget).get('q') as string; setSp(v ? { q: v } : {}) }} role="search">
+          <form className="search" onSubmit={(e) => { e.preventDefault(); const v = new FormData(e.currentTarget).get('q') as string; setSp({ ...(v ? { q: v } : {}), ...Object.fromEntries(Object.entries(filter).filter(([, x]) => x !== 'any')) }) }} role="search">
             <Ico d={ICON.search} />
             <input type="search" name="q" key={q} defaultValue={q} placeholder="Search files" aria-label="Search files" />
           </form>
+          <span className="viewbtns">
+            <button className={`btn ghost sm${filtered ? ' on' : ''}`} aria-expanded={filterOpen || filtered} onClick={() => { if (filtered) setFilter(NO_FILTER); setFilterOpen(!(filterOpen || filtered)) }}><Ico d={ICON.filter} />Filter</button>
+            <button className="btn ghost sm" aria-label={grid ? 'Show as list' : 'Show as grid'} title={grid ? 'Show as list' : 'Show as grid'} onClick={switchLayout}><Ico d={grid ? ICON.list : ICON.grid} /></button>
+          </span>
           <button className="btn ghost sm" onClick={() => setNewFolder('')}><Ico d={ICON.folderPlus} />New folder</button>
           <button className="btn sm" onClick={() => input.current?.click()}><Ico d={ICON.upload} />Upload</button>
           <input ref={input} type="file" multiple hidden onChange={(e) => onUpload(e.target.files)} />
         </div>
+        {(filterOpen || filtered) && (
+          <div className="filters" role="group" aria-label="Filter files">
+            <select aria-label="Type" value={type} onChange={(e) => setFilter({ ...filter, type: e.target.value as Filter['type'] })}>{TYPES.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+            <select aria-label="Uploaded" value={date} onChange={(e) => setFilter({ ...filter, date: e.target.value as Filter['date'] })}>{DATES.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+            <select aria-label="Size" value={size} onChange={(e) => setFilter({ ...filter, size: e.target.value as Filter['size'] })}>{SIZES.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+            {filtered && <button className="btn ghost sm" onClick={() => setFilter(NO_FILTER)}>Clear</button>}
+            {filtered && !loading && <span className="muted small" role="status">{files.length === 1 ? '1 file' : `${files.length} files`}{q ? '' : crumbs.length ? ' here and in the folders inside' : ' in all folders'}</span>}
+          </div>
+        )}
         <div className="crumbs">
           <button onClick={() => open(null)}>All files</button>
           {crumbs.map((c) => <span key={c.id}>/ <button onClick={() => open(c.id)}>{c.name}</button></span>)}
         </div>
       </div>
 
-      {!folderId && !q && folders.some((f) => f.pinnedAt && !f.shared) && (
+      {!folderId && !q && !filtered && folders.some((f) => f.pinnedAt && !f.shared) && (
         <div className="pinned-grid">
           {folders.filter((f) => f.pinnedAt && !f.shared)
             .sort((a, b) => String(a.pinnedAt).localeCompare(String(b.pinnedAt)))
@@ -288,12 +366,12 @@ export default function Files() {
         <div key={name} className="card" style={{ padding: 12 }}><div className="small">Uploading {name} — {p}%</div><div className="bar"><div style={{ width: `${p}%` }} /></div></div>
       ))}
 
-      <div className={`list${dragging ? ' dragging' : ''}`}
+      <div className={`list${grid ? ' grid' : ''}${dragging ? ' dragging' : ''}`}
         onDragOver={(e) => { e.preventDefault(); setDragging(true) }}
         onDragLeave={(e) => { if (e.currentTarget === e.target) setDragging(false) }}
         onDrop={(e) => { e.preventDefault(); setDragging(false); onUpload(e.dataTransfer.files) }}>
         {newFolder !== null && (
-          <div className="item">
+          <div className="item wide">
             <span />
             <Tile kind="folder" />
             <input autoFocus type="text" value={newFolder} placeholder="Folder name" aria-label="New folder name"
@@ -303,8 +381,8 @@ export default function Files() {
           </div>
         )}
         {shownFolders.map((f) => (
-          <div className="item" key={f.id}>
-            <span />
+          <div className="item folder-item" key={f.id}>
+            <span className="check" />
             <Tile kind="folder" />
             <span className="main">
               <button className="name" onClick={() => open(f.id)} title={f.name}>{f.name}</button>
@@ -324,15 +402,17 @@ export default function Files() {
             ]} />
           </div>
         ))}
+        {grid && shownFolders.length > 0 && files.length > 0 && <span className="newline" />}
         {files.map((f) => (
           <div className={`item${sel.has(f.id) ? ' selected' : ''}`} key={f.id}>
             <span className="check">
               <input type="checkbox" checked={sel.has(f.id)} onChange={() => toggle(f.id)} aria-label={`Select ${f.name}`} disabled={f.shared} />
             </span>
-            <Tile kind={kindOf(f.mimeType)} />
+            <button className="picture" tabIndex={-1} aria-hidden="true" onClick={() => preview(f)}><Thumbnail file={f}><Tile kind={kindOf(f.mimeType)} /></Thumbnail></button>
             <span className="main">
               <button className="name" onClick={() => preview(f)} title={f.name}>{f.name}</button>
               <span className="submeta">{formatBytes(f.sizeBytes)} · {formatDate(f.createdAt)}{f.shared ? ' · Shared' : ''}</span>
+              {(q || filtered) && f.folderId && <span className="where" title={pathOf(f.folderId)}>in {pathOf(f.folderId)}</span>}
             </span>
             <span className="meta">{formatBytes(f.sizeBytes)}</span>
             <span className="meta">{formatDate(f.createdAt)}</span>
@@ -340,6 +420,7 @@ export default function Files() {
               { label: 'Download', icon: ICON.download, run: () => save(f) },
               { label: 'Details', icon: ICON.info, run: () => fileDetails(f) },
               ...(!f.shared ? [
+                ...(isExtractable(f) ? [{ label: 'Extract archive', icon: ICON.extract, run: () => { setExtractJob(null); setExtracting(f) } }] : []),
                 { label: 'Copy link', icon: ICON.link, run: () => share(f) },
                 { label: 'Invite', icon: ICON.invite, run: () => setInviting({ type: 'file' as const, id: f.id, name: f.name }) },
                 { label: 'Rename', icon: ICON.rename, run: () => setRenaming({ kind: 'files' as const, id: f.id, name: f.name }) },
@@ -352,11 +433,11 @@ export default function Files() {
         ))}
         {!loading && shownFolders.length === 0 && files.length === 0 && newFolder === null && (
           <div className="empty">
-            <h3>{q ? 'No matching files' : 'This folder is empty'}</h3>
-            <p className="muted">{q ? 'Try a different search.' : 'Drag files here or choose Upload.'}</p>
+            <h3>{q || filtered ? 'No matching files' : 'This folder is empty'}</h3>
+            <p className="muted">{filtered ? 'Change or clear the filter.' : q ? 'Try a different search.' : 'Drag files here or choose Upload.'}</p>
           </div>
         )}
-        {loading && <div className="empty"><p className="muted">Loading…</p></div>}
+        {loading && shownFolders.length === 0 && files.length === 0 && <div className="empty"><p className="muted">Loading…</p></div>}
       </div>
 
       {renaming && (
@@ -433,6 +514,28 @@ export default function Files() {
             })}
             <div className="dialog-actions">
               <button className="btn ghost sm" onClick={() => setMovingFolder(null)}>Cancel</button>
+            </div>
+          </div>
+        </Dialog>
+      )}
+      {extracting && (
+        <Dialog title="Extract archive" onClose={() => { setExtracting(null); if (extractBusy) toast('Extraction continues in the background.') }}>
+          <div style={{ display: 'grid', gap: 14 }}>
+            <p className="muted">
+              Extract <strong>{extracting.name}</strong> into a new folder here. The folder structure inside the archive is kept, and the archive itself stays where it is.
+            </p>
+            {extractJob && (
+              <div style={{ display: 'grid', gap: 8 }}>
+                <div className="small">
+                  {extractJob.phase === 'downloading' ? 'Downloading archive…' : extractJob.phase === 'inspecting' ? 'Checking archive…' : `Extracting ${extractJob.extractedFiles} of ${extractJob.totalFiles} file(s)`}
+                </div>
+                <div className="bar"><div style={{ width: `${extractJob.totalBytes === '0' ? 5 : Math.min(100, Number(BigInt(extractJob.extractedBytes) * 100n / BigInt(extractJob.totalBytes)))}%` }} /></div>
+                <div className="muted small">{formatBytes(extractJob.extractedBytes)} of {formatBytes(extractJob.totalBytes)}</div>
+              </div>
+            )}
+            <div className="dialog-actions">
+              <button className="btn ghost sm" onClick={() => { setExtracting(null); if (extractBusy) toast('Extraction continues in the background.') }}>{extractBusy ? 'Close' : 'Cancel'}</button>
+              {!extractBusy && <button className="btn sm" autoFocus onClick={startExtract}>Extract</button>}
             </div>
           </div>
         </Dialog>

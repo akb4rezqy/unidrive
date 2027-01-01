@@ -44,6 +44,8 @@ export async function api<T = any>(path: string, init?: RequestInit & { json?: u
   return res.json()
 }
 
+export const blob = async (path: string) => (await raw(path)).blob()
+
 export async function download(path: string, fallbackName: string, init?: RequestInit & { json?: unknown }) {
   const { json, ...rest } = init ?? {}
   const res = await raw(path, json !== undefined ? { ...rest, body: JSON.stringify(json) } : rest)

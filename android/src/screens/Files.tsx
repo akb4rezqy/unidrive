@@ -1,30 +1,34 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { FlatList, Image, Pressable, RefreshControl, ScrollView, TextInput, View, useWindowDimensions } from 'react-native'
+import { FlatList, Image, Pressable, RefreshControl, ScrollView, StyleSheet, TextInput, View, useWindowDimensions } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { api, formatBytes, formatDate, formatTime, type FileItem, type Folder } from '../api'
+import { DATES, NO_FILTER, SIZES, TYPES, isFiltered, matches, within, type Filter } from '../filter'
 import { FolderPicker, pathOf } from '../folders'
 import { useBack } from '../hooks'
 import Native from '../native/NativeUniDrive'
 import { fail, say, session, transfers, updateSession } from '../store'
-import { Bar, Busy, Button, Buttons, Confirm, Empty, Header, Icon, IconButton, Menu, Notice, Prompt, Row, Sheet, Text, Tile, kindOf, useTheme, type Action, type Question } from '../ui'
+import { Bar, Busy, Button, Buttons, Choices, Confirm, Empty, Header, Icon, IconButton, Menu, Notice, Prompt, Row, Sheet, Text, Tile, kindOf, useTheme, type Action, type Question } from '../ui'
 import { InviteSheet, type Target } from './Shared'
 
 type Job = { id: string; status: 'queued' | 'running' | 'completed' | 'failed'; phase: string; totalFiles: number; extractedFiles: number; totalBytes: string; extractedBytes: string; folderName: string | null; error: string | null }
 type Entry = { folder: Folder; file?: undefined } | { file: FileItem; folder?: undefined } | { folder?: undefined; file?: undefined }
 type Open =
-  | { kind: 'folderMenu'; folder: Folder } | { kind: 'fileMenu'; file: FileItem } | { kind: 'newFolder' }
+  | { kind: 'folderMenu'; folder: Folder } | { kind: 'fileMenu'; file: FileItem } | { kind: 'newFolder' } | { kind: 'filter' }
   | { kind: 'rename'; path: 'files' | 'folders'; id: string; name: string } | { kind: 'ask'; ask: Question }
   | { kind: 'details'; title: string; rows: [string, string][] } | { kind: 'invite'; target: Target }
   | { kind: 'toFolder'; files: FileItem[] } | { kind: 'toAccount'; files: FileItem[] } | { kind: 'extract'; file: FileItem }
 
+const nameIn = (options: readonly (readonly [string, string])[], key: string) => options.find(([k]) => k === key)![1]
 const count = (n: number) => (n === 1 ? '1 file' : `${n} files`)
 
 export default function Files({ active }: { active: boolean }) {
   const { c } = useTheme()
   const [folderId, setFolderId] = useState<string | null>(null)
   const [searching, setSearching] = useState(false); const [typed, setTyped] = useState(''); const [q, setQ] = useState('')
-  const [folders, setFolders] = useState<Folder[]>([]); const [files, setFiles] = useState<FileItem[] | null>(null); const [error, setError] = useState('')
+  const [folders, setFolders] = useState<Folder[]>([]); const [loaded, setLoaded] = useState<FileItem[] | null>(null); const [error, setError] = useState('')
   const [sel, setSel] = useState<Set<string>>(new Set()); const [pulling, setPulling] = useState(false)
+  const [filter, setFilter] = useState<Filter>(NO_FILTER); const filtered = isFiltered(filter)
+  const files = useMemo(() => (loaded && filtered ? loaded.filter((f) => matches(f, filter)) : loaded), [loaded, filter, filtered])
   const [open, setOpen] = useState<Open | null>(null)
   const close = () => setOpen(null)
   const turn = useRef(0)
@@ -32,16 +36,18 @@ export default function Files({ active }: { active: boolean }) {
   const load = async () => {
     const mine = ++turn.current
     try {
-      const path = q ? `/files?q=${encodeURIComponent(q)}` : folderId ? `/files?folderId=${folderId}` : '/files'
+      // A filter also looks in the folders inside this one, so it needs every file.
+      const path = q ? `/files?q=${encodeURIComponent(q)}` : folderId && !filtered ? `/files?folderId=${folderId}` : '/files'
       const [a, b] = await Promise.all([api<{ folders: Folder[] }>('/folders?all=1'), api<{ files: FileItem[] }>(path)])
       if (mine !== turn.current) return
       // The server returns every file when no folder is named, so the top level is picked out here.
-      const shown = q || folderId ? b.files : b.files.filter((f) => !f.folderId)
-      setFolders(a.folders); setFiles(shown); setError('')
+      const shown = q ? b.files : filtered ? within(b.files, a.folders, folderId) : folderId ? b.files : b.files.filter((f) => !f.folderId)
+      setFolders(a.folders); setLoaded(shown); setError('')
       setSel((s) => new Set(shown.filter((f) => s.has(f.id)).map((f) => f.id)))
     } catch (e) { if (mine === turn.current) setError((e as Error).message) }
   }
-  useEffect(() => { setFiles(null); setSel(new Set()); load() }, [folderId, q]) // eslint-disable-line
+  useEffect(() => { setLoaded(null); load() }, [folderId, q, filtered]) // eslint-disable-line
+  useEffect(() => setSel(new Set()), [folderId, q, filter])
   useEffect(() => { const t = setTimeout(() => setQ(typed.trim()), 350); return () => clearTimeout(t) }, [typed])
   const shownBefore = useRef(active)
   useEffect(() => { if (active && !shownBefore.current) load(); shownBefore.current = active }, [active]) // eslint-disable-line
@@ -52,20 +58,22 @@ export default function Files({ active }: { active: boolean }) {
 
   const crumbs = useMemo(() => pathOf(folders, folderId), [folders, folderId])
   const stopSearch = () => { setSearching(false); setTyped(''); setQ('') }
-  const up = () => setFolderId(crumbs.length > 1 ? crumbs[crumbs.length - 2].id : null)
+  const go = (id: string | null) => { setFilter(NO_FILTER); setFolderId(id) }
+  const up = () => go(crumbs.length > 1 ? crumbs[crumbs.length - 2].id : null)
   useBack(() => {
     if (sel.size) { setSel(new Set()); return true }
     if (searching) { stopSearch(); return true }
+    if (filtered) { setFilter(NO_FILTER); return true }
     if (folderId) { up(); return true }
     return false
   }, active)
 
   const shownFolders = useMemo(() => {
-    if (q) return []
+    if (q || filtered) return []
     const ids = new Set(folders.map((f) => f.id))
     return folders.filter((f) => (folderId ? f.parentId === folderId : !f.parentId || !ids.has(f.parentId)))
-  }, [folders, folderId, q])
-  const pinned = folderId || q ? [] : folders.filter((f) => f.pinnedAt && !f.shared).sort((a, b) => String(a.pinnedAt).localeCompare(String(b.pinnedAt))).slice(0, 4)
+  }, [folders, folderId, q, filtered])
+  const pinned = folderId || q || filtered ? [] : folders.filter((f) => f.pinnedAt && !f.shared).sort((a, b) => String(a.pinnedAt).localeCompare(String(b.pinnedAt))).slice(0, 4)
   const grid = session.use()?.layout === 'grid'
   const { width } = useWindowDimensions()
   const columns = grid ? Math.max(2, Math.floor(width / 170)) : 1
@@ -104,7 +112,7 @@ export default function Files({ active }: { active: boolean }) {
     ] })
   }
   const folderActions = (f: Folder): Action[] => [
-    { label: 'Open', icon: 'files', run: () => setFolderId(f.id) },
+    { label: 'Open', icon: 'files', run: () => go(f.id) },
     { label: 'Details', icon: 'info', run: () => folderDetails(f) },
     ...(f.shared ? [] : [
       { label: f.pinnedAt ? 'Unpin' : 'Pin', icon: 'pin', run: () => act(() => api(`/folders/${f.id}/pin`, { method: 'PATCH' })) },
@@ -127,11 +135,15 @@ export default function Files({ active }: { active: boolean }) {
     ] satisfies Action[]),
   ]
 
+  const filterButton = <IconButton icon="filter" label="Filter files" color={filtered ? c.link : undefined} onPress={() => setOpen({ kind: 'filter' })} />
+  const where = (f: FileItem) => ((q || filtered) && f.folderId ? pathOf(folders, f.folderId).map((x) => x.name).join(' / ') : '')
+
   return (
     <View style={{ flex: 1 }}>
-      {searching ? <SearchBar value={typed} onChange={setTyped} onClose={stopSearch} /> : (
+      {searching ? <SearchBar value={typed} onChange={setTyped} onClose={stopSearch}>{filterButton}</SearchBar> : (
         <Header title={crumbs.at(-1)?.name ?? 'Files'} onBack={folderId ? up : undefined} right={<>
           <IconButton icon="search" label="Search files" onPress={() => setSearching(true)} />
+          {filterButton}
           <IconButton icon={grid ? 'list' : 'grid'} label={grid ? 'Show as list' : 'Show as grid'} onPress={() => updateSession({ layout: grid ? null : 'grid' })} />
           <IconButton icon="folderPlus" label="New folder" onPress={() => setOpen({ kind: 'newFolder' })} />
         </>} />
@@ -139,11 +151,20 @@ export default function Files({ active }: { active: boolean }) {
       {crumbs.length > 1 && !q && (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={{ paddingHorizontal: 10, alignItems: 'center' }}>
           {[{ id: null, name: 'All files' }, ...crumbs.slice(0, -1)].map((f) => (
-            <Pressable key={f.id ?? 'top'} accessibilityRole="button" onPress={() => setFolderId(f.id)} style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 10, paddingHorizontal: 6, gap: 6 }}>
+            <Pressable key={f.id ?? 'top'} accessibilityRole="button" onPress={() => go(f.id)} style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 10, paddingHorizontal: 6, gap: 6 }}>
               <Text look="small" color={c.link}>{f.name}</Text><Icon name="next" size={14} color={c.muted} />
             </Pressable>
           ))}
         </ScrollView>
+      )}
+      {filtered && (
+        <View style={{ flexDirection: 'row', alignItems: 'center', paddingLeft: 16, paddingRight: 6, borderBottomWidth: 1, borderBottomColor: c.border, backgroundColor: c.surface }}>
+          <View style={{ flex: 1, paddingVertical: 8 }}>
+            <Text look="small" style={{ fontWeight: '500' }}>{[filter.type !== 'any' && nameIn(TYPES, filter.type), filter.date !== 'any' && nameIn(DATES, filter.date), filter.size !== 'any' && nameIn(SIZES, filter.size)].filter(Boolean).join(' · ')}</Text>
+            {files && <Text look="small" muted>{`${count(files.length)}${q ? '' : folderId ? ' here and in the folders inside' : ' in all folders'}`}</Text>}
+          </View>
+          <IconButton icon="close" label="Clear filter" color={c.muted} onPress={() => setFilter(NO_FILTER)} />
+        </View>
       )}
       {error && !files ? <Empty title="Files could not be loaded" text={error}><Button look="ghost" label="Try again" onPress={load} /></Empty> : !files ? <Busy /> : (
         <FlatList key={columns} numColumns={columns} columnWrapperStyle={columns > 1 ? { paddingHorizontal: 10 } : undefined} data={entries} keyExtractor={(e, i) => (e.folder ? `d${e.folder.id}` : e.file ? `f${e.file.id}` : `e${i}`)} keyboardShouldPersistTaps="handled"
@@ -154,7 +175,7 @@ export default function Files({ active }: { active: boolean }) {
             {pinned.length > 0 && (
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ padding: 16, paddingBottom: 12, gap: 10 }}>
                 {pinned.map((f) => (
-                  <Pressable key={f.id} accessibilityRole="button" accessibilityLabel={`Pinned folder ${f.name}`} onPress={() => setFolderId(f.id)} android_ripple={{ color: c.hover }}
+                  <Pressable key={f.id} accessibilityRole="button" accessibilityLabel={`Pinned folder ${f.name}`} onPress={() => go(f.id)} android_ripple={{ color: c.hover }}
                     style={{ width: 150, padding: 14, gap: 6, borderRadius: 8, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface }}>
                     <Tile kind="folder" /><Text look="strong" numberOfLines={1}>{f.name}</Text>
                   </Pressable>
@@ -162,18 +183,18 @@ export default function Files({ active }: { active: boolean }) {
               </ScrollView>
             )}
           </>}
-          ListEmptyComponent={<Empty title={q ? 'No matching files' : folderId ? 'This folder is empty' : 'No files yet'} text={q ? 'Try a different search.' : 'Press Upload to add files from this phone.'} />}
+          ListEmptyComponent={<Empty title={q || filtered ? 'No matching files' : folderId ? 'This folder is empty' : 'No files yet'} text={filtered ? 'Change or clear the filter.' : q ? 'Try a different search.' : 'Press Upload to add files from this phone.'} />}
           renderItem={({ item: { folder, file } }) => grid ? (
             <View style={{ width: `${100 / columns}%`, padding: 6 }}>
-              {folder ? <FolderCell folder={folder} onPress={sel.size ? undefined : () => setFolderId(folder.id)} onMenu={() => setOpen({ kind: 'folderMenu', folder })} />
-                : file && <FileCell file={file} selected={sel.has(file.id)} onPress={() => press(file)} onLongPress={() => toggle(file)} onMenu={sel.size ? undefined : () => setOpen({ kind: 'fileMenu', file })} />}
+              {folder ? <FolderCell folder={folder} onPress={sel.size ? undefined : () => go(folder.id)} onMenu={() => setOpen({ kind: 'folderMenu', folder })} />
+                : file && <FileCell file={file} where={where(file)} selected={sel.has(file.id)} onPress={() => press(file)} onLongPress={() => toggle(file)} onMenu={sel.size ? undefined : () => setOpen({ kind: 'fileMenu', file })} />}
             </View>
           ) : folder ? (
             <Row left={<Slot><Tile kind="folder" /></Slot>} title={folder.name} sub={`${folder.shared ? 'Shared with you' : 'Folder'} · ${formatDate(folder.updatedAt)}`}
-              onPress={sel.size ? undefined : () => setFolderId(folder.id)} right={<IconButton icon="dots" label={`Actions for folder ${folder.name}`} color={c.muted} onPress={() => setOpen({ kind: 'folderMenu', folder })} />} />
+              onPress={sel.size ? undefined : () => go(folder.id)} right={<IconButton icon="dots" label={`Actions for folder ${folder.name}`} color={c.muted} onPress={() => setOpen({ kind: 'folderMenu', folder })} />} />
           ) : file ? (
             <Row left={<Slot>{sel.has(file.id) ? <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: c.primary, alignItems: 'center', justifyContent: 'center' }}><Icon name="check" size={16} color="#fff" width={2.6} /></View> : <Picture file={file} icon={26} style={{ width: 40, height: 40, borderRadius: 5 }} />}</Slot>}
-              title={file.name} sub={`${formatBytes(file.sizeBytes)} · ${formatDate(file.createdAt)}${file.shared ? ' · Shared with you' : ''}`} selected={sel.has(file.id)}
+              title={file.name} sub={`${formatBytes(file.sizeBytes)} · ${formatDate(file.createdAt)}${file.shared ? ' · Shared with you' : ''}${where(file) ? ` · ${where(file)}` : ''}`} selected={sel.has(file.id)}
               onLongPress={() => toggle(file)} onPress={() => press(file)}
               right={!sel.size && <IconButton icon="dots" label={`Actions for ${file.name}`} color={c.muted} onPress={() => setOpen({ kind: 'fileMenu', file })} />} />
           ) : null} />
@@ -193,6 +214,14 @@ export default function Files({ active }: { active: boolean }) {
 
       {open?.kind === 'folderMenu' && <Menu title={open.folder.name} actions={folderActions(open.folder)} onClose={close} />}
       {open?.kind === 'fileMenu' && <Menu title={open.file.name} actions={fileActions(open.file)} onClose={close} />}
+      {open?.kind === 'filter' && (
+        <Sheet title="Filter files" onClose={close}>
+          <Choices label="Type" value={filter.type} options={TYPES} onChange={(type) => setFilter({ ...filter, type })} />
+          <Choices label="Uploaded" value={filter.date} options={DATES} onChange={(date) => setFilter({ ...filter, date })} />
+          <Choices label="Size" value={filter.size} options={SIZES} onChange={(size) => setFilter({ ...filter, size })} />
+          <Buttons>{filtered && <Button look="ghost" label="Clear" onPress={() => { setFilter(NO_FILTER); close() }} />}<Button label="Show files" onPress={close} /></Buttons>
+        </Sheet>
+      )}
       {open?.kind === 'newFolder' && <Prompt title="New folder" label="Folder name" yes="Create" onClose={close} onDone={(name) => act(() => api('/folders', { method: 'POST', json: { name, parentId: folderId } }))} />}
       {open?.kind === 'rename' && <Prompt title="Rename" label="New name" initial={open.name} yes="Rename" onClose={close} onDone={(name) => { if (name !== open.name) act(() => api(`/${open.path}/${open.id}`, { method: 'PATCH', json: { name } })) }} />}
       {open?.kind === 'ask' && <Confirm ask={open.ask} onClose={close} />}
@@ -216,23 +245,32 @@ const Slot = ({ children }: { children: ReactNode }) => <View style={{ width: 40
 /** Pictures already found, so that scrolling back does not blink. */
 const found = new Map<string, string>()
 
-/** A small version of a photo, or the icon of its kind. */
+/** A small version of a photo or video, or the icon of its kind. */
 function Picture({ file, icon, style }: { file: FileItem; icon: number; style: { width: number | '100%'; height: number | '100%'; borderRadius?: number } }) {
   const kind = kindOf(file.mimeType)
   const [uri, setUri] = useState(found.get(file.id) ?? null)
   useEffect(() => {
-    if (kind !== 'image' || found.has(file.id)) return
+    if ((kind !== 'image' && kind !== 'video') || found.has(file.id)) return
     let here = true
+    // Only the server can make a picture of a video: size 0 says not to read the file itself.
     // Photos that only fly past while scrolling are not fetched.
     const t = setTimeout(async () => {
-      const at = await Native.thumbnail(file.id, Number(file.sizeBytes)).catch(() => null)
+      const at = await Native.thumbnail(file.id, kind === 'image' ? Number(file.sizeBytes) : 0).catch(() => null)
       if (at) found.set(file.id, at)
       if (here) setUri(at)
     }, 200)
     return () => { here = false; clearTimeout(t) }
   }, [file.id, file.sizeBytes, kind])
   // Android may clear its cache at any time; the icon comes back then.
-  if (uri) return <Image source={{ uri }} style={style} resizeMode="cover" fadeDuration={120} accessibilityLabel={`Picture of ${file.name}`} onError={() => { found.delete(file.id); setUri(null) }} />
+  if (uri) {
+    const play = Math.min(36, icon)
+    return (
+      <View style={[style, { alignItems: 'center', justifyContent: 'center' }]}>
+        <Image source={{ uri }} style={[StyleSheet.absoluteFill, { borderRadius: style.borderRadius }]} resizeMode="cover" fadeDuration={120} accessibilityLabel={`Picture of ${file.name}`} onError={() => { found.delete(file.id); setUri(null) }} />
+        {kind === 'video' && <View style={{ width: play, height: play, borderRadius: play / 2, backgroundColor: 'rgba(0,0,0,.55)', alignItems: 'center', justifyContent: 'center' }}><Icon name="play" size={play * 0.6} color="#fff" width={2.4} /></View>}
+      </View>
+    )
+  }
   return <Tile kind={kind} size={icon} />
 }
 
@@ -248,7 +286,7 @@ function FolderCell({ folder, onPress, onMenu }: { folder: Folder; onPress?: () 
   )
 }
 
-function FileCell({ file, selected, onPress, onLongPress, onMenu }: { file: FileItem; selected: boolean; onPress: () => void; onLongPress: () => void; onMenu?: () => void }) {
+function FileCell({ file, where, selected, onPress, onLongPress, onMenu }: { file: FileItem; where: string; selected: boolean; onPress: () => void; onLongPress: () => void; onMenu?: () => void }) {
   const { c } = useTheme()
   return (
     <View style={{ borderRadius: 8, overflow: 'hidden', borderWidth: 1, borderColor: selected ? c.link : c.border, backgroundColor: selected ? c.selected : c.bg }}>
@@ -258,14 +296,14 @@ function FileCell({ file, selected, onPress, onLongPress, onMenu }: { file: File
         {selected && <View style={{ position: 'absolute', top: 8, left: 8, width: 26, height: 26, borderRadius: 13, backgroundColor: c.primary, alignItems: 'center', justifyContent: 'center' }}><Icon name="check" size={16} color="#fff" width={2.6} /></View>}
       </Pressable>
       <View style={{ flexDirection: 'row', alignItems: 'center', paddingLeft: 10, minHeight: 50 }}>
-        <View style={{ flex: 1 }}><Text look="small" numberOfLines={1} style={{ fontWeight: '500' }}>{file.name}</Text><Text look="small" muted numberOfLines={1} style={{ fontSize: 12, lineHeight: 16 }}>{formatBytes(file.sizeBytes)}{file.shared ? ' · Shared' : ''}</Text></View>
+        <View style={{ flex: 1 }}><Text look="small" numberOfLines={1} style={{ fontWeight: '500' }}>{file.name}</Text><Text look="small" muted numberOfLines={1} style={{ fontSize: 12, lineHeight: 16 }}>{formatBytes(file.sizeBytes)}{file.shared ? ' · Shared' : ''}{where ? ` · ${where}` : ''}</Text></View>
         {onMenu ? <IconButton icon="dots" label={`Actions for ${file.name}`} color={c.muted} onPress={onMenu} /> : <View style={{ width: 10 }} />}
       </View>
     </View>
   )
 }
 
-function SearchBar({ value, onChange, onClose }: { value: string; onChange: (v: string) => void; onClose: () => void }) {
+function SearchBar({ value, onChange, onClose, children }: { value: string; onChange: (v: string) => void; onClose: () => void; children: ReactNode }) {
   const { c } = useTheme()
   const top = useSafeAreaInsets().top
   return (
@@ -273,6 +311,7 @@ function SearchBar({ value, onChange, onClose }: { value: string; onChange: (v: 
       <IconButton icon="back" label="Close search" onPress={onClose} />
       <TextInput autoFocus accessibilityLabel="Search files" placeholder="Search files" placeholderTextColor={c.muted} cursorColor={c.link} value={value} onChangeText={onChange} returnKeyType="search" style={{ flex: 1, height: 56, fontSize: 17, color: c.text }} />
       {!!value && <IconButton icon="close" label="Clear search" onPress={() => onChange('')} />}
+      {children}
     </View>
   )
 }

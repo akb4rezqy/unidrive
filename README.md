@@ -30,6 +30,9 @@ Only the contents of the app folder (`unidrive` in the root of each connected ac
 - Public share links per file, revocable from the Shared page
 - Resumable chunked uploads for large files, with per-chunk retries
 - Move files between folders, or between connected Google accounts, one at a time or in bulk from the selection bar
+- List or grid view with thumbnails of photos and videos
+- Filter files by type, upload date and size, including the folders inside the open one
+- Extract ZIP, TAR and TAR.GZ archives on the server, into a new folder
 - Pin up to 4 folders to a grid at the top of the file list
 - Notes page: personal notes with autosave, stored per user
 - Chat page: direct messages between registered users, with timestamps
@@ -43,6 +46,10 @@ Only the contents of the app folder (`unidrive` in the root of each connected ac
 ![Files](docs/screenshots/files.webp)
 
 <p align="center"><i>All files with pinned folders on top, pooled from every connected account.</i></p>
+
+![Files as a grid](docs/screenshots/files-grid.webp)
+
+<p align="center"><i>The same page as a grid, with thumbnails and the filter open.</i></p>
 
 <table>
   <tr>

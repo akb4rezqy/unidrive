@@ -9,11 +9,13 @@ import { hashToken, randomToken } from '../../utils/crypto.js'
 import { getAuthedGoogleClient, isGoogleNotFound, moveGoogleFileToAppFolder, moveGoogleFileToFolder, setGoogleFileTrashed, ensureGoogleAppFolder, syncGoogleAppFolderFiles, syncGoogleQuota } from '../google/google.service.js'
 import { deleteS3Object, syncS3Quota, createS3Client, getS3ConfigForAccount } from '../s3/s3.service.js'
 import { streamProviderFile } from './stream-file.js'
+import { sendThumbnail } from './thumbnail.js'
 import { googleDownloadExportMimeTypes, normalizeHeaders, withExtension } from './stream-google-file.js'
 import { GetObjectCommand } from '@aws-sdk/client-s3'
 import { Readable } from 'node:stream'
 import { ZipArchive } from 'archiver'
 import { createAuditLog } from '../../utils/audit.js'
+import { ArchiveExtractError, getArchiveExtractionJob, startArchiveExtraction } from './extract-archive.js'
 
 
 
@@ -312,6 +314,29 @@ fileRouter.post('/sync-google', async (req: AuthRequest, res, next) => {
   }
 })
 
+fileRouter.post('/:id/extract', async (req: AuthRequest, res, next) => {
+  try {
+    const file = await prisma.file.findFirst({
+      where: { id: String(req.params.id), userId: req.user!.id, status: 'active' },
+      include: { connectedAccount: true },
+    })
+    if (!file) return res.status(404).json({ code: 'FILE_NOT_FOUND', message: 'File not found.' })
+    const job = startArchiveExtraction(file)
+    return res.status(202).json({ job })
+  } catch (error) {
+    if (error instanceof ArchiveExtractError) {
+      return res.status(error.status).json({ code: error.code, message: error.message })
+    }
+    return next(error)
+  }
+})
+
+fileRouter.get('/extract/:jobId', async (req: AuthRequest, res) => {
+  const job = getArchiveExtractionJob(req.user!.id, String(req.params.jobId))
+  if (!job) return res.status(404).json({ code: 'EXTRACT_JOB_NOT_FOUND', message: 'Extraction job not found.' })
+  return res.json({ job })
+})
+
 fileRouter.get('/:id', async (req: AuthRequest, res, next) => {
   try {
     const fileId = String(req.params.id)
@@ -531,6 +556,16 @@ fileRouter.get('/:id/download', async (req: AuthRequest, res, next) => {
     const shared = await sharedWithMe(req.user!.id)
     const file = await prisma.file.findFirstOrThrow({ where: { id: fileId, ...fileAccessWhere(req.user!.id, shared) }, include: { connectedAccount: true } })
     return streamProviderFile(file, req.headers.range, res, { disposition: 'attachment' })
+  } catch (error) {
+    return next(error)
+  }
+})
+
+fileRouter.get('/:id/thumbnail', async (req: AuthRequest, res, next) => {
+  try {
+    const shared = await sharedWithMe(req.user!.id)
+    const file = await prisma.file.findFirstOrThrow({ where: { id: String(req.params.id), ...fileAccessWhere(req.user!.id, shared), status: 'active' }, include: { connectedAccount: true } })
+    return await sendThumbnail(file, res)
   } catch (error) {
     return next(error)
   }

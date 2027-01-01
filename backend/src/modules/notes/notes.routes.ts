@@ -33,7 +33,7 @@ notesRouter.post('/', async (req: AuthRequest, res, next) => {
 notesRouter.patch('/:id', async (req: AuthRequest, res, next) => {
   try {
     const body = noteSchema.partial().parse(req.body)
-    const existing = await prisma.note.findFirst({ where: { id: req.params.id, userId: req.user!.id } })
+    const existing = await prisma.note.findFirst({ where: { id: String(req.params.id), userId: req.user!.id } })
     if (!existing) return res.status(404).json({ error: 'Note not found' })
     const note = await prisma.note.update({ where: { id: existing.id }, data: body })
     return res.json({ note: serialize(note) })
@@ -42,7 +42,7 @@ notesRouter.patch('/:id', async (req: AuthRequest, res, next) => {
 
 notesRouter.delete('/:id', async (req: AuthRequest, res, next) => {
   try {
-    const existing = await prisma.note.findFirst({ where: { id: req.params.id, userId: req.user!.id } })
+    const existing = await prisma.note.findFirst({ where: { id: String(req.params.id), userId: req.user!.id } })
     if (!existing) return res.status(404).json({ error: 'Note not found' })
     await prisma.note.delete({ where: { id: existing.id } })
     return res.json({ ok: true })

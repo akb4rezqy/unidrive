@@ -74,6 +74,8 @@ http.createServer(async (req, res) => {
   if (key === 'GET /files') { const f = url.searchParams.get('folderId'), q = (url.searchParams.get('q') || '').toLowerCase(); return json({ files: files.filter((x) => (!f || x.folderId === f) && x.name.toLowerCase().includes(q)).map(view) }) }
   if ((m = /^POST \/files\/(\w+)\/preview-token$/.exec(key))) return json({ path: `/api/files/preview/${m[1]}`, url: `http://${req.headers.host}/api/files/preview/${m[1]}` }, 201)
   if ((m = /^POST \/files\/(\w+)\/share$/.exec(key))) return json({ url: `http://${req.headers.host}/public/files/abc` })
+  // The server has a small picture of one photo only; the app makes the other itself.
+  if ((m = /^GET \/files\/(\w+)\/thumbnail$/.exec(key))) return m[1] === 'a2' ? stream(req, res, files.find((f) => f.id === 'a2'), 'inline') : json({ message: 'This file has no thumbnail.' }, 404)
   if ((m = /^GET \/files\/(\w+)\/download$/.exec(key))) return stream(req, res, files.find((f) => f.id === m[1]), 'attachment')
   if (key === 'POST /files/batch-download') { res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Disposition': 'attachment; filename="unidrive-download.zip"' }); return res.end('PK-test') }
   const add = (name, mimeType, folderId, content) => { files.unshift({ id: 'n' + files.length, name, mimeType, folderId: folderId || null, createdAt: new Date().toISOString(), connectedAccount: account, data: content }); log(`STORED ${name} ${content.length} ${folderId || 'root'} ${crypto.createHash('sha256').update(content).digest('hex')}`) }

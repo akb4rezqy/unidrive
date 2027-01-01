@@ -37,6 +37,8 @@ export const ICON = {
   check: 'M5 12.5l4.5 4.5L19 7.5',
   dots: 'M12 6h.01M12 12h.01M12 18h.01',
   grid: 'M4 4h6.5v6.5H4zM13.5 4H20v6.5h-6.5zM4 13.5h6.5V20H4zM13.5 13.5H20V20h-6.5z',
+  play: 'M8 5v14l11-7z',
+  filter: 'M4 6h16M7 12h10M10 18h4',
   list: 'M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01',
   plus: 'M12 5v14M5 12h14',
   send: 'M4 12l16-8-6 16-3-6z',
@@ -124,7 +126,7 @@ export function Field({ label, style, ...rest }: TextInputProps & { label: strin
   )
 }
 /** One choice out of a few, all in view. */
-export function Choices<T extends string>({ label, value, options, onChange }: { label: string; value: T | null; options: [T, string][]; onChange: (v: T) => void }) {
+export function Choices<T extends string>({ label, value, options, onChange }: { label: string; value: T | null; options: readonly (readonly [T, string])[]; onChange: (v: T) => void }) {
   const { c } = useTheme()
   return (
     <View style={{ gap: 6 }} accessibilityRole="radiogroup">
